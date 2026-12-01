@@ -1,171 +1,98 @@
+
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } = require('discord.js');
-const { getUser, REBIRTH_ICON } = require('../utils/database');
-const { RARITIES } = require('../data/dragons');
-const { CURRENCY_ICONS } = require('../data/item');
+const { TALISMANS, TALISMAN_ORDER } = require('../data/talismans');
+const { FOODS, CURRENCY_ICONS } = require('../data/item');
 
-const PAGE_SIZE = 10;
-const RARITY_WEIGHT = {
-  MYTHIC: 5,
-  LEGENDARY: 4,
-  EPIC: 3,
-  RARE: 2,
-  COMMON: 1,
-};
+function buildShopPages() {
+  const page1 = new EmbedBuilder()
+    .setColor(0xf1c40f)
+    .setTitle('Dragon Tamer Shop')
+    .setDescription(
+      `Use \`.buy <item name> [amount]\` to purchase items.\n` +
+        `Example: \`.buy common 3\` or \`.buy apple 5\`\n\n` +
+        `==========================\n` +
+        `**Talismans**\n\n` +
+        `${TALISMANS.common.icon} Common Talisman : 50 ${CURRENCY_ICONS.coins}\n` +
+        `${TALISMANS.rare.icon} Rare Talisman: 150 ${CURRENCY_ICONS.coins}\n` +
+        `${TALISMANS.epic.icon} Epic Talisman : 350 ${CURRENCY_ICONS.coins}\n` +
+        `${TALISMANS.master.icon} Master Talisman : 650 ${CURRENCY_ICONS.coins}\n` +
+        `${TALISMANS.exotic.icon} Exotic Talisman : 1,500 ${CURRENCY_ICONS.coins}\n\n` +
+        `======================{\n` +
+        `**Food**\n\n` +
+        `${FOODS.apple.icon} Apple : 25 ${CURRENCY_ICONS.coins}\n` +
+        `${FOODS.bread.icon} Bread : 40 ${CURRENCY_ICONS.coins}`
+    )
+    .setFooter({ text: 'Page 1/2 • Shop Items' });
 
-function sortDragonsList(dragons, mode = 'id') {
-  const list = Array.isArray(dragons) ? [...dragons] : [];
-  if (mode === 'alpha') {
-    return list.sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
-  }
-  if (mode === 'rarity') {
-    return list.sort((a, b) => {
-      const rw = (RARITY_WEIGHT[b.rarity] || 0) - (RARITY_WEIGHT[a.rarity] || 0);
-      if (rw !== 0) return rw;
-      return Number(a.id || 0) - Number(b.id || 0);
-    });
-  }
-  return list.sort((a, b) => Number(a.id || 0) - Number(b.id || 0));
-}
+  const talismanDetails = TALISMAN_ORDER.map((key) => {
+    const t = TALISMANS[key];
+    return `${t.icon} **${t.name}** — ${t.description}`;
+  }).join('\n');
 
-function buildCollectionPages(username, dragons, sortMode = 'id') {
-  const sorted = sortDragonsList(dragons, sortMode);
+  const page2 = new EmbedBuilder()
+    .setColor(0x9b59b6)
+    .setTitle('Talisman Abilities & Food Info')
+    .setDescription(
+      `**Talisman Luck & Pity**\n` +
+        `${talismanDetails}\n\n` +
+        `**Food XP Values**\n` +
+        `${FOODS.apple.icon} **Apple** — +${FOODS.apple.xpGain} Dragon XP\n` +
+        `${FOODS.bread.icon} **Bread** — +${FOODS.bread.xpGain} Dragon XP\n` +
+        `${FOODS.golden_apple.icon} **Golden Apple** — +${FOODS.golden_apple.xpGain.toLocaleString()} Dragon XP *(Treasure Drop)*\n` +
+        `${FOODS.rainbow_apple.icon} **Rainbow Apple** — +${FOODS.rainbow_apple.xpGain.toLocaleString()} Dragon XP *(Treasure Drop)*`
+    )
+    .setFooter({ text: 'Page 2/2 • Item Effects' });
 
-  if (sorted.length === 0) {
-    return [
-      new EmbedBuilder()
-        .setColor(0x95a5a6)
-        .setTitle(`${username}'s Dragon Collection`)
-        .setDescription(
-          `You haven't sealed any dragons yet!\n` +
-            `Use \`.dragonhunt\` or \`.dh\` to find wild dragons and seal them with a Talisman.`
-        ),
-    ];
-  }
-
-  const totalPages = Math.ceil(sorted.length / PAGE_SIZE);
-  const pages = [];
-  const sortLabel =
-    sortMode === 'alpha' ? 'Alphabetical' : sortMode === 'rarity' ? 'Rarity' : 'ID';
-
-  for (let p = 0; p < totalPages; p += 1) {
-    const slice = sorted.slice(p * PAGE_SIZE, (p + 1) * PAGE_SIZE);
-    const lines = slice.map((d) => {
-      const rarityInfo = RARITIES[d.rarity] || RARITIES.COMMON;
-      const shinyBadge = d.shiny ? ` ${CURRENCY_ICONS.shiny}` : '';
-      const rebirths = Math.max(0, Math.min(5, Number(d.rebirths || 0)));
-      const rebirthBadge = rebirths > 0 ? ` ${REBIRTH_ICON.repeat(rebirths)}` : '';
-      return `\`#${d.id}\` ${rarityInfo.icon} ${d.icon} **${d.name}**${shinyBadge}${rebirthBadge} • Lv.${d.level || 1}`;
-    });
-
-    const embed = new EmbedBuilder()
-      .setColor(0x3498db)
-      .setTitle(`${username}'s Dragon Collection`)
-      .setDescription(
-        `Total Dragons: **${sorted.length}** | Sort: **${sortLabel}** | Inspect any dragon with \`.dragon <id>\`\n\n` +
-          lines.join('\n')
-      )
-      .setFooter({ text: `Page ${p + 1}/${totalPages} • Order: ${sortLabel}` });
-
-    pages.push(embed);
-  }
-
-  return pages;
+  return [page1, page2];
 }
 
 module.exports = {
-  name: 'collection',
-  aliases: ['dragons', 'box', 'zoo'],
-  description: 'View all captured dragons in your collection',
+  name: 'shop',
+  aliases: ['store', 'market'],
+  description: 'Browse Talismans and Dragon Food',
   async execute(message) {
-    const targetUser = message.mentions.users.first() || message.author;
-    const user = getUser(targetUser.id);
-    let sortMode = 'id';
-    let page = 0;
+    const pages = buildShopPages();
+    let pageIndex = 0;
 
-    let pages = buildCollectionPages(targetUser.username, user.dragons, sortMode);
-
-    const nextSortMode = (current) => {
-      if (current === 'id') return 'alpha';
-      if (current === 'alpha') return 'rarity';
-      return 'id';
-    };
-
-    const getSortButtonLabel = (current) => {
-      if (current === 'id') return 'Sort: A-Z';
-      if (current === 'alpha') return 'Sort: Rarity';
-      return 'Sort: ID';
-    };
-
-    const getRow = (idx, mode, pageCount) =>
+    const getRow = (idx) =>
       new ActionRowBuilder().addComponents(
         new ButtonBuilder()
-          .setCustomId('col_prev')
-          .setLabel('Prev')
+          .setCustomId('shop_prev')
+          .setLabel('Previous')
           .setStyle(ButtonStyle.Secondary)
-          .setDisabled(idx <= 0),
+          .setDisabled(idx === 0),
         new ButtonBuilder()
-          .setCustomId('col_next')
+          .setCustomId('shop_next')
           .setLabel('Next')
           .setStyle(ButtonStyle.Secondary)
-          .setDisabled(idx >= pageCount - 1),
-        new ButtonBuilder()
-          .setCustomId('col_sort')
-          .setLabel(getSortButtonLabel(mode))
-          .setStyle(ButtonStyle.Primary)
+          .setDisabled(idx === pages.length - 1)
       );
 
-    const hasMultiplePages = pages.length > 1;
-    const initialComponents = hasMultiplePages
-      ? [getRow(page, sortMode, pages.length)]
-      : [
-          new ActionRowBuilder().addComponents(
-            new ButtonBuilder()
-              .setCustomId('col_sort')
-              .setLabel(getSortButtonLabel(sortMode))
-              .setStyle(ButtonStyle.Primary)
-          ),
-        ];
-
-    const msg = await message.reply({
-      embeds: [pages[page]],
-      components: initialComponents,
+    const shopMsg = await message.reply({
+      embeds: [pages[pageIndex]],
+      components: [getRow(pageIndex)],
     });
 
-    const collector = msg.createMessageComponentCollector({
+    const collector = shopMsg.createMessageComponentCollector({
       filter: (i) => i.user.id === message.author.id,
-      time: 90000,
+      time: 60000,
     });
 
     collector.on('collect', async (interaction) => {
-      if (interaction.customId === 'col_prev' && page > 0) {
-        page -= 1;
-      } else if (interaction.customId === 'col_next' && page < pages.length - 1) {
-        page += 1;
-      } else if (interaction.customId === 'col_sort') {
-        sortMode = nextSortMode(sortMode);
-        page = 0;
-        const freshUser = getUser(targetUser.id);
-        pages = buildCollectionPages(targetUser.username, freshUser.dragons, sortMode);
+      if (interaction.customId === 'shop_prev' && pageIndex > 0) {
+        pageIndex -= 1;
+      } else if (interaction.customId === 'shop_next' && pageIndex < pages.length - 1) {
+        pageIndex += 1;
       }
 
-      const row =
-        pages.length > 1
-          ? getRow(page, sortMode, pages.length)
-          : new ActionRowBuilder().addComponents(
-              new ButtonBuilder()
-                .setCustomId('col_sort')
-                .setLabel(getSortButtonLabel(sortMode))
-                .setStyle(ButtonStyle.Primary)
-            );
-
       await interaction.update({
-        embeds: [pages[page]],
-        components: [row],
+        embeds: [pages[pageIndex]],
+        components: [getRow(pageIndex)],
       });
     });
 
     collector.on('end', () => {
-      msg.edit({ components: [] }).catch(() => {});
+      shopMsg.edit({ components: [] }).catch(() => {});
     });
   },
 };
