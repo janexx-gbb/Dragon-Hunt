@@ -32,6 +32,10 @@ module.exports = {
     const targetUser = message.mentions.users.first() || message.author;
     const data = getUser(targetUser.id);
 
+    const userCode = /^\d{7}$/.test(String(data.userCode || ''))
+      ? String(data.userCode)
+      : '0000000';
+
     const points = Number(data.points || 0);
     const rankInfo = getRankInfo(points);
     const leaderboardPos = getUserLeaderboardPosition(targetUser.id);
@@ -60,6 +64,7 @@ module.exports = {
 
     const embed = new EmbedBuilder()
       .setColor(0x2b2d31)
+      .setDescription(`**User ID:** \`${userCode}\``)
       .setThumbnail(targetUser.displayAvatarURL({ size: 512 }))
       .addFields(
         {
