@@ -1,3 +1,4 @@
+
 const { EmbedBuilder } = require('discord.js');
 const {
   getUser,
@@ -56,10 +57,10 @@ module.exports = {
         : '—';
 
     const rebirthCount = Math.max(0, Math.min(5, Number(activeDragon?.rebirths || 0)));
-    const rebirthStars = rebirthCount > 0 ? ` ${REBIRTH_ICON.repeat(rebirthCount)}` : '';
+    const rebirthStarsLine = rebirthCount > 0 ? `\n${REBIRTH_ICON.repeat(rebirthCount)}` : '';
 
-    const dragonSubline = activeDragon
-      ? `**${activeDragon.name}** • **Lvl.${activeDragon.level || 1}**${rebirthStars}`
+    const dragonBlock = activeDragon
+      ? `**${activeDragon.name}** • **Lvl.${activeDragon.level || 1}**${rebirthStarsLine}`
       : 'No Active Dragon';
 
     const embed = new EmbedBuilder()
@@ -85,7 +86,7 @@ module.exports = {
         },
         {
           name: '\u200b',
-          value: `${rankInfo.icon} - **${rankInfo.name}**\n\n${dragonSubline}`,
+          value: `${rankInfo.icon} - **${rankInfo.name}**\n\n${dragonBlock}`,
           inline: false,
         }
       );
