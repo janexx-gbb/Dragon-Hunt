@@ -16,6 +16,18 @@ const {
 } = require('../utils/database');
 const { RARITIES, getDragonTpsPercentage } = require('../data/dragons');
 
+const STRICT_INTERACTION_MSG = 'You are not interacting this command';
+
+// Palitan ang mga values sa ibaba ng iyong Discord Custom Emojis (<:name:id> o <a:name:id>)
+const CUSTOM_EMOJIS = {
+  trade: '🤝',      // hal. '<:trade_icon:123456789012345678>'
+  confirmed: '✅',  // hal. '<:confirmed_icon:123456789012345678>'
+  waiting: '⏳',    // hal. '<:waiting_icon:123456789012345678>'
+  coins: '🪙',      // hal. '<:coin_icon:123456789012345678>'
+  talisman: '🧿',   // hal. '<:talisman_icon:123456789012345678>'
+  dragon: '🐉',     // hal. '<:dragon_icon:123456789012345678>'
+};
+
 const activeTrades = new Set();
 
 const VALID_TALISMANS = ['common', 'rare', 'epic', 'master', 'exotic'];
@@ -108,14 +120,14 @@ function formatOfferSummary(offer, userRecord) {
   const lines = [];
 
   if (offer.coins > 0) {
-    lines.push(`🪙 **Coins:** ${offer.coins.toLocaleString()}`);
+    lines.push(`${CUSTOM_EMOJIS.coins} **Coins:** ${offer.coins.toLocaleString()}`);
   }
 
   for (const key of VALID_TALISMANS) {
     const qty = Number(offer.talismans[key] || 0);
     if (qty > 0) {
       const label = key.charAt(0).toUpperCase() + key.slice(1);
-      lines.push(`🧿 **${label} Talisman:** x${qty}`);
+      lines.push(`${CUSTOM_EMOJIS.talisman} **${label} Talisman:** x${qty}`);
     }
   }
 
@@ -127,7 +139,7 @@ function formatOfferSummary(offer, userRecord) {
       const dp = formatDragonPower(computeDragonPowerValue(d));
       const stars = Number(d.rebirths || 0) > 0 ? ` ${REBIRTH_ICON.repeat(d.rebirths)}` : '';
       lines.push(
-        `🐉 \`#${d.id}\` ${d.icon} **${d.name}** ${rIcon} • Lvl.${d.level || 1}${stars} *(TPS: ${tps}% | DP: ${dp})*`
+        `${CUSTOM_EMOJIS.dragon} \`#${d.id}\` ${d.icon} **${d.name}** ${rIcon} • Lvl.${d.level || 1}${stars} *(TPS: ${tps}% | DP: ${dp})*`
       );
     }
   }
@@ -139,18 +151,23 @@ function buildTradeEmbed(p1, p2, state) {
   const u1 = getUser(p1.discordId);
   const u2 = getUser(p2.discordId);
 
-  const p1Status = state.confirmed[p1.discordId] ? '✅ Confirmed' : '⏳ Waiting';
-  const p2Status = state.confirmed[p2.discordId] ? '✅ Confirmed' : '⏳ Waiting';
+  const p1Status = state.confirmed[p1.discordId]
+    ? `${CUSTOM_EMOJIS.confirmed} Confirmed`
+    : `${CUSTOM_EMOJIS.waiting} Waiting`;
+  const p2Status = state.confirmed[p2.discordId]
+    ? `${CUSTOM_EMOJIS.confirmed} Confirmed`
+    : `${CUSTOM_EMOJIS.waiting} Waiting`;
 
   return new EmbedBuilder()
     .setColor(0x5865f2)
-    .setTitle('🤝 DRAGON HUNT — PLAYER TRADE')
+    .setTitle(`${CUSTOM_EMOJIS.trade} DRAGON HUNT — PLAYER TRADE`)
     .setDescription(
       'Type in chat while the trade is open to modify your offer:\n' +
         '• `add dragon <id>` (e.g., `add dragon 4`)\n' +
         '• `add coins <amount>` (e.g., `add coins 2500`)\n' +
         '• `add talisman <type> <qty>` (e.g., `add talisman rare 2`)\n' +
-        '• `clear` — Reset your current offer'
+        '• `clear` — Reset your current offer\n\n' +
+        '**Note:** Both players must click **Confirm Trade** to complete the swap. Any offer change resets confirmations.'
     )
     .addFields(
       {
@@ -333,9 +350,7 @@ module.exports = {
     };
 
     const msgCollector = message.channel.createMessageCollector({
-      filter: (m) =>
-        !m.author.bot &&
-        (String(m.author.id) === p1.discordId || String(m.author.id) === p2.discordId),
+      filter: (m) => !m.author.bot,
       time: 120_000,
     });
 
@@ -349,6 +364,18 @@ module.exports = {
       const parts = m.content.trim().split(/\s+/);
       const action = String(parts[0] || '').toLowerCase();
 
+      const isTradeOfferCmd =
+        action === 'clear' ||
+        (action === 'add' &&
+          ['coins', 'c', 'dragon', 'd', 'talisman', 't'].includes(String(parts[1] || '').toLowerCase()));
+
+      if (!isTradeOfferCmd) return;
+
+      // Strict guard: tanging ang dalawang traders lang ang pwedeng mag-modify ng trade offer
+      if (uid !== p1.discordId && uid !== p2.discordId) {
+        return m.reply(STRICT_INTERACTION_MSG).catch(() => {});
+      }
+
       if (action === 'clear') {
         state.offers[uid] = { coins: 0, talismans: {}, dragonIds: [] };
         state.confirmed[p1.discordId] = false;
@@ -359,8 +386,6 @@ module.exports = {
         });
         return;
       }
-
-      if (action !== 'add') return;
 
       const itemType = String(parts[1] || '').toLowerCase();
       const userData = getUser(uid);
@@ -410,6 +435,7 @@ module.exports = {
         return;
       }
 
+      // I-reset ang confirmation ng pareho kapag may binagong offer
       state.confirmed[p1.discordId] = false;
       state.confirmed[p2.discordId] = false;
 
@@ -423,7 +449,7 @@ module.exports = {
       const clickerId = String(interaction.user.id);
       if (clickerId !== p1.discordId && clickerId !== p2.discordId) {
         return interaction.reply({
-          content: '❌ You are not part of this trade session.',
+          content: STRICT_INTERACTION_MSG,
           ephemeral: true,
         });
       }
@@ -464,6 +490,7 @@ module.exports = {
 
         state.confirmed[clickerId] = true;
 
+        // Parehong kailangang naka-confirm bago i-execute ang trade
         if (state.confirmed[p1.discordId] && state.confirmed[p2.discordId]) {
           const swapResult = executeAtomicSwap(p1.discordId, p2.discordId, state.offers);
           msgCollector.stop('completed');
@@ -484,7 +511,7 @@ module.exports = {
 
           const doneEmbed = buildTradeEmbed(p1, p2, state)
             .setColor(0x57f287)
-            .setTitle('✅ TRADE COMPLETED!')
+            .setTitle(`${CUSTOM_EMOJIS.confirmed} TRADE COMPLETED!`)
             .setFooter({ text: 'All items and dragons have been successfully exchanged.' });
 
           return interaction.update({
@@ -494,6 +521,7 @@ module.exports = {
           });
         }
 
+        // Isa pa lang ang nag-confirm: i-update ang embed at hintayin ang kabila
         return interaction.update({
           embeds: [buildTradeEmbed(p1, p2, state)],
           components: [buildTradeButtons(false)],
