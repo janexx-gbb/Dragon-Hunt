@@ -3,6 +3,7 @@ const path = require('path');
 const { RARITIES } = require('../data/dragons');
 
 const dbPath = path.join(__dirname, '../data/players.json');
+const settingsPath = path.join(__dirname, '../data/bot_settings.json');
 
 const DP_BASE_RANGES = {
   COMMON: { min: 1197, max: 1582, levelRate: 0.10 },
@@ -100,6 +101,48 @@ function saveDB(data) {
 
 function wipeAllUsersDB() {
   saveDB({});
+}
+
+function getBotMaintenance() {
+  const dir = path.dirname(settingsPath);
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+  if (!fs.existsSync(settingsPath)) {
+    const defaultCfg = { disabled: false, reason: 'Bot is currently under maintenance.', updatedAt: null };
+    fs.writeFileSync(settingsPath, JSON.stringify(defaultCfg, null, 2));
+    return defaultCfg;
+  }
+  try {
+    const parsed = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+    return {
+      disabled: Boolean(parsed?.disabled),
+      reason:
+        typeof parsed?.reason === 'string' && parsed.reason.trim()
+          ? parsed.reason.trim()
+          : 'Bot is currently under maintenance.',
+      updatedAt: parsed?.updatedAt || null,
+    };
+  } catch {
+    return { disabled: false, reason: 'Bot is currently under maintenance.', updatedAt: null };
+  }
+}
+
+function setBotMaintenance(disabled, reason = 'Bot is currently under maintenance.') {
+  const dir = path.dirname(settingsPath);
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+  const next = {
+    disabled: Boolean(disabled),
+    reason:
+      typeof reason === 'string' && reason.trim()
+        ? reason.trim()
+        : 'Bot is currently under maintenance.',
+    updatedAt: Date.now(),
+  };
+  fs.writeFileSync(settingsPath, JSON.stringify(next, null, 2));
+  return next;
 }
 
 function generateUniqueUserCode(db = {}, currentId = null) {
@@ -231,8 +274,8 @@ function normalizeUserRecord(raw = {}, existingDb = null, userId = null) {
   const user = {
     userCode,
     ban: banInfo,
-    coins: Number.isFinite(Number(u.coins)) ? Number(u.coins) : 200,
-    dust: Number.isFinite(Number(u.dust)) ? Number(u.dust) : 0,
+    coins: Number.isFinite(Number(u.coins)) ? Math.max(0, Number(u.coins)) : 200,
+    dust: Number.isFinite(Number(u.dust)) ? Math.max(0, Number(u.dust)) : 0,
     exoticPity: Number.isFinite(Number(u.exoticPity)) ? Number(u.exoticPity) : 0,
     playerLevel: Math.max(1, Math.min(MAX_PLAYER_LEVEL, Number(u.playerLevel || 1))),
     playerXp: Math.max(0, Number(u.playerXp || 0)),
@@ -425,7 +468,7 @@ function getRequiredPlayerXp(level) {
 
 function rollSingleLevelUpReward(playerLevel) {
   const lvl = Math.max(1, Math.min(MAX_PLAYER_LEVEL, Number(playerLevel || 1)));
-  const rewardCategory = randInt(1, 3); // Strictly ONE random reward type per level up
+  const rewardCategory = randInt(1, 3);
 
   if (lvl <= 10) {
     if (rewardCategory === 1) {
@@ -502,7 +545,6 @@ function rollSingleLevelUpReward(playerLevel) {
     return { type: 'coins', qty: coins, label: `+${coins.toLocaleString()} Dragon Coins` };
   }
 
-  // Levels 51 - 100
   if (rewardCategory === 1) {
     const pool = ['common', 'rare', 'epic', 'master', 'exotic'];
     const key = pool[randInt(0, pool.length - 1)];
@@ -606,6 +648,8 @@ module.exports = {
   loadDB,
   saveDB,
   wipeAllUsersDB,
+  getBotMaintenance,
+  setBotMaintenance,
   getUser,
   updateUser,
   findUserByUserCode,
