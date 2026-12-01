@@ -7,6 +7,12 @@ const {
   getRankInfo,
   wipeAllUsersDB,
 } = require('../utils/database');
+const {
+  RARITIES,
+  DRAGONS,
+  rollDragonStats,
+  getDragonTpsPercentage,
+} = require('../data/dragons');
 
 const OWNER_ID = '577718126611791872';
 
@@ -84,60 +90,19 @@ function resolveTargetPlayer(message, rawToken) {
   return null;
 }
 
-function getAllDragonSpecies() {
-  const dragonsModule = require('../data/dragons');
-  const pool = [];
-  const seen = new Set();
-
-  for (const [key, value] of Object.entries(dragonsModule)) {
-    if (key === 'RARITIES' || typeof value === 'function') continue;
-
-    if (Array.isArray(value)) {
-      for (const item of value) {
-        if (item && typeof item === 'object' && item.name) {
-          const id = String(item.id ?? item.speciesId ?? item.name).trim();
-          const uniqueKey = `${id.toLowerCase()}_${String(item.name).toLowerCase()}`;
-          if (!seen.has(uniqueKey)) {
-            seen.add(uniqueKey);
-            pool.push({
-              id,
-              name: String(item.name),
-              icon: item.icon || '<a:MaidenDragon:1576849741134823545>',
-              rarity: String(item.rarity || 'COMMON').toUpperCase(),
-              baseStats: item.baseStats || { hp: 100, atk: 50, def: 20, spd: 10 },
-            });
-          }
-        }
-      }
-    } else if (value && typeof value === 'object' && value.name) {
-      const id = String(value.id ?? value.speciesId ?? key).trim();
-      const uniqueKey = `${id.toLowerCase()}_${String(value.name).toLowerCase()}`;
-      if (!seen.has(uniqueKey)) {
-        seen.add(uniqueKey);
-        pool.push({
-          id,
-          name: String(value.name),
-          icon: value.icon || '<a:MaidenDragon:1576849741134823545>',
-          rarity: String(value.rarity || 'COMMON').toUpperCase(),
-          baseStats: value.baseStats || { hp: 100, atk: 50, def: 20, spd: 10 },
-        });
-      }
-    }
-  }
-
-  return pool;
-}
-
-function buildDragonCatalogEmbed(speciesList, page = 1) {
+function buildDragonCatalogEmbed(page = 1) {
   const perPage = 15;
-  const totalPages = Math.max(1, Math.ceil(speciesList.length / perPage));
+  const totalPages = Math.max(1, Math.ceil(DRAGONS.length / perPage));
   const safePage = Math.max(1, Math.min(totalPages, page));
   const start = (safePage - 1) * perPage;
-  const slice = speciesList.slice(start, start + perPage);
+  const slice = DRAGONS.slice(start, start + perPage);
 
   const lines =
     slice.length > 0
-      ? slice.map((d) => `\`ID: ${d.id}\` ${d.icon} **${d.name}** *(${d.rarity})*`)
+      ? slice.map((d) => {
+          const rIcon = RARITIES[d.rarity]?.icon || '';
+          return `\`ID: ${d.id}\` ${d.icon} **${d.name}** ${rIcon}`;
+        })
       : ['Walang nahanap na dragon species sa `data/dragons.js`.'];
 
   return new EmbedBuilder()
@@ -152,12 +117,11 @@ function buildDragonCatalogEmbed(speciesList, page = 1) {
 function findDragonSpecies(query) {
   const q = String(query || '').trim().toLowerCase();
   if (!q) return null;
-  const list = getAllDragonSpecies();
 
   return (
-    list.find((d) => String(d.id).toLowerCase() === q) ||
-    list.find((d) => String(d.name).toLowerCase() === q) ||
-    list.find((d) => String(d.name).toLowerCase().includes(q)) ||
+    DRAGONS.find((d) => String(d.id).toLowerCase() === q) ||
+    DRAGONS.find((d) => String(d.name).toLowerCase() === q) ||
+    DRAGONS.find((d) => String(d.name).toLowerCase().includes(q)) ||
     null
   );
 }
@@ -179,7 +143,7 @@ module.exports = {
         .setTitle('🛠️ OWNER ADMIN COMMANDS')
         .setDescription(
           '• `.admin givedragon` — Tingnan ang listahan ng Dragons at kanilang IDs\n' +
-            '• `.admin givedragon <7-digit-id> <dragon-id>` — Magbigay ng dragon sa player\n' +
+            '• `.admin givedragon <7-digit-id> <dragon-id>` — Magbigay ng dragon sa player (random stats base sa rarity)\n' +
             '• `.admin resetpoints <7-digit-id>` — I-reset sa `0` ang points ng user\n' +
             '• `.admin ban <7-digit-id> <duration|perm> [reason]` — Bot-only ban (e.g. `1h`, `7d`, `perm`)\n' +
             '• `.admin unban <7-digit-id>` — Tanggalin ang bot ban ng user\n' +
@@ -191,14 +155,13 @@ module.exports = {
     if (sub === 'givedragon') {
       const targetArg = args[1];
       const dragonArg = args.slice(2).join(' ').trim();
-      const speciesList = getAllDragonSpecies();
 
       if (!targetArg || !dragonArg) {
         const pageNum =
           /^\d+$/.test(String(targetArg || '')) && Number(targetArg) <= 20
             ? Number(targetArg)
             : 1;
-        return message.reply({ embeds: [buildDragonCatalogEmbed(speciesList, pageNum)] });
+        return message.reply({ embeds: [buildDragonCatalogEmbed(pageNum)] });
       }
 
       const target = resolveTargetPlayer(message, targetArg);
@@ -210,15 +173,24 @@ module.exports = {
 
       const species = findDragonSpecies(dragonArg);
       if (!species) {
-        const catalogEmbed = buildDragonCatalogEmbed(speciesList, 1).setTitle(
+        const catalogEmbed = buildDragonCatalogEmbed(1).setTitle(
           `❌ Dragon "${dragonArg}" not found — Narito ang Dragon IDs:`
         );
         return message.reply({ embeds: [catalogEmbed] });
       }
 
-      const result = addDragonToUser(target.discordId, species, species.baseStats, false);
+      const rolledStats = rollDragonStats(species.rarity, 1, false);
+      const tps = getDragonTpsPercentage({
+        rarity: species.rarity,
+        baseStats: rolledStats,
+      });
+      const rarityObj = RARITIES[species.rarity] || RARITIES.COMMON;
+
+      const result = addDragonToUser(target.discordId, species, rolledStats, false);
       return message.reply(
-        `✅ Naibigay na ang ${species.icon} **${species.name}** (\`ID: ${species.id}\`) kay **${target.displayName}** (\`User ID: ${target.user.userCode}\`)! Instance #${result.dragon.id}.`
+        `✅ Naibigay na ang ${species.icon} **${species.name}** ${rarityObj.icon} (\`ID: ${species.id}\`) kay **${target.displayName}** (\`User ID: ${target.user.userCode}\`)!\n` +
+          `• **Instance:** #${result.dragon.id} • **TPS:** ${tps}%\n` +
+          `• **HP:** ${rolledStats.hp} | **ATK:** ${rolledStats.atk} | **DEF:** ${rolledStats.def} | **SPD:** ${rolledStats.spd}`
       );
     }
 
