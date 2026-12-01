@@ -10,6 +10,7 @@ const {
   ButtonBuilder,
   ButtonStyle,
   PermissionsBitField,
+  ActivityType,
 } = require('discord.js');
 const {
   grantPlayerExp,
@@ -22,6 +23,14 @@ const {
 const { DRAGONS, rollDragonStats } = require('./data/dragons');
 
 const OWNER_ID = '577718126611791872';
+const STRICT_INTERACTION_MSG = 'You are not interacting this command';
+
+// Optional: Palitan ng Discord Custom Emojis (<:name:id>) kung gusto mo
+const STATS_EMOJIS = {
+  ping: '📡',
+  community: '🌐',
+  bio: '📜',
+};
 
 const client = new Client({
   intents: [
@@ -33,6 +42,68 @@ const client = new Client({
 
 client.commands = new Collection();
 const prefix = '.';
+let lastKnownPlayerCount = -1;
+
+// Stores messageId -> ownerUserId for all command messages with buttons/select menus
+const commandMessageOwners = new Map();
+
+function trackCommandMessageOwner(sentMsg, ownerId) {
+  if (!sentMsg || !sentMsg.id) return;
+  if (Array.isArray(sentMsg.components) && sentMsg.components.length > 0) {
+    commandMessageOwners.set(sentMsg.id, String(ownerId));
+    // Auto-cleanup after 15 minutes para hindi mapuno ang RAM
+    setTimeout(() => {
+      commandMessageOwners.delete(sentMsg.id);
+    }, 15 * 60 * 1000);
+  }
+}
+
+// Binibilang ang total users na nakapaglaro mula sa users.json
+function getTotalPlayersCount() {
+  const possiblePaths = [
+    path.join(__dirname, 'users.json'),
+    path.join(__dirname, 'data', 'users.json'),
+    path.join(__dirname, 'utils', 'users.json'),
+  ];
+
+  for (const filePath of possiblePaths) {
+    if (fs.existsSync(filePath)) {
+      try {
+        const raw = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+        if (Array.isArray(raw)) return raw.length;
+        if (raw && typeof raw === 'object') {
+          if (raw.users && typeof raw.users === 'object') {
+            return Object.keys(raw.users).length;
+          }
+          return Object.keys(raw).length;
+        }
+      } catch (err) {
+        console.warn(`Could not read ${filePath}:`, err.message);
+      }
+    }
+  }
+  return 0;
+}
+
+// Naglalagay ng total users at server count sa mismong Discord Bot Status
+async function updateBotPresence(force = false) {
+  if (!client.user) return;
+  const serverCount = client.guilds.cache.size;
+  const totalPlayers = getTotalPlayersCount();
+
+  if (!force && totalPlayers === lastKnownPlayerCount) return;
+  lastKnownPlayerCount = totalPlayers;
+
+  client.user.setPresence({
+    activities: [
+      {
+        name: `🐉 ${totalPlayers.toLocaleString()} Users | ${serverCount.toLocaleString()} Servers`,
+        type: ActivityType.Custom,
+      },
+    ],
+    status: 'online',
+  });
+}
 
 const EGG_RARITY_ODDS = [
   { rarity: 'COMMON', chance: 45 },
@@ -131,6 +202,8 @@ async function processPlayerProgression(message, userId, xpGain, isHuntEncounter
   const levelUps = grantPlayerExp(userId, xpGain);
   const hatchedDragons = isHuntEncounter ? advanceHatchingEggsOnEncounter(userId) : [];
 
+  await updateBotPresence(false).catch(() => {});
+
   for (const lu of levelUps) {
     const lvlEmbed = new EmbedBuilder()
       .setColor(0x2ecc71)
@@ -169,12 +242,44 @@ if (fs.existsSync(commandsPath)) {
   }
 }
 
-client.once('clientReady', () => {
+client.once('clientReady', async () => {
   console.log(`Online as ${client.user.tag} | Loaded ${client.commands.size} commands.`);
+  await updateBotPresence(true).catch(() => {});
+  setInterval(() => {
+    updateBotPresence(true).catch(() => {});
+  }, 5 * 60 * 1000);
+});
+
+// Global Strict Interaction Guard para sa lahat ng commands na may buttons/menus
+client.on('interactionCreate', async (interaction) => {
+  if (!interaction.isMessageComponent()) return;
+
+  // Exceptions: trade buttons (dalawang players) at welcome guide buttons
+  if (
+    interaction.customId === 'trade_confirm' ||
+    interaction.customId === 'trade_cancel' ||
+    interaction.customId === 'welcome_guide' ||
+    interaction.customId === 'welcome_commands'
+  ) {
+    return;
+  }
+
+  const msgId = interaction.message?.id;
+  if (!msgId || !commandMessageOwners.has(msgId)) return;
+
+  const expectedOwnerId = commandMessageOwners.get(msgId);
+  if (String(interaction.user.id) !== expectedOwnerId) {
+    return interaction.reply({
+      content: STRICT_INTERACTION_MSG,
+      ephemeral: true,
+    }).catch(() => {});
+  }
 });
 
 // Automatic Welcome & Starter Guide when added to a server
 client.on('guildCreate', async (guild) => {
+  await updateBotPresence(true).catch(() => {});
+
   try {
     const channel =
       guild.systemChannel ||
@@ -241,6 +346,10 @@ client.on('guildCreate', async (guild) => {
   }
 });
 
+client.on('guildDelete', async () => {
+  await updateBotPresence(true).catch(() => {});
+});
+
 // Prefix Command Handler (.) + Chat EXP
 client.on('messageCreate', async (message) => {
   if (message.author.bot) return;
@@ -286,11 +395,68 @@ client.on('messageCreate', async (message) => {
   const commandName = args.shift()?.toLowerCase();
   if (!commandName) return;
 
+  // Built-in .ping / .botinfo command
+  if (['ping', 'botinfo'].includes(commandName)) {
+    const sent = await message.reply('Checking bot status...').catch(() => null);
+    if (!sent) return;
+
+    const roundtripPing = Math.max(0, sent.createdTimestamp - message.createdTimestamp);
+    const wsPing = Math.max(0, Math.round(client.ws.ping));
+    const serverCount = client.guilds.cache.size;
+    const totalPlayers = getTotalPlayersCount();
+
+    const app = await client.application?.fetch().catch(() => null);
+    const botBio =
+      app?.description && app.description.trim().length > 0
+        ? app.description.trim()
+        : 'Hunt wild dragons, seal them with talismans, level up your squad, and trade with other players.';
+
+    const statsEmbed = new EmbedBuilder()
+      .setColor(0x5865f2)
+      .setTitle(`${client.user.username} — BOT STATUS`)
+      .setThumbnail(client.user.displayAvatarURL())
+      .setDescription(`${STATS_EMOJIS.bio} **Bio:**\n${botBio}`)
+      .addFields(
+        {
+          name: `${STATS_EMOJIS.ping} Ping Status`,
+          value: `**Bot Ping:** \`${roundtripPing}ms\`\n**API Ping:** \`${wsPing}ms\``,
+          inline: true,
+        },
+        {
+          name: `${STATS_EMOJIS.community} Bot Stats`,
+          value: `**Users:** \`${totalPlayers.toLocaleString()}\`\n**Servers:** \`${serverCount.toLocaleString()}\``,
+          inline: true,
+        }
+      )
+      .setFooter({ text: `Requested by ${message.author.username}` })
+      .setTimestamp();
+
+    await sent.edit({ content: null, embeds: [statsEmbed] }).catch(() => {});
+    return;
+  }
+
   const command =
     client.commands.get(commandName) ||
     client.commands.find((cmd) => cmd.aliases && cmd.aliases.includes(commandName));
 
   if (!command) return;
+
+  // I-wrap ang message.reply at message.channel.send para ma-track lahat ng interactive components
+  const authorId = String(message.author.id);
+  const originalReply = message.reply.bind(message);
+  const originalSend = message.channel.send.bind(message.channel);
+
+  message.reply = async (...replyArgs) => {
+    const sent = await originalReply(...replyArgs);
+    trackCommandMessageOwner(sent, authorId);
+    return sent;
+  };
+
+  message.channel.send = async (...sendArgs) => {
+    const sent = await originalSend(...sendArgs);
+    trackCommandMessageOwner(sent, authorId);
+    return sent;
+  };
 
   try {
     await command.execute(message, args, client);
@@ -299,7 +465,9 @@ client.on('messageCreate', async (message) => {
     await processPlayerProgression(message, message.author.id, randInt(15, 25), isHuntCommand).catch(() => {});
   } catch (error) {
     console.error(`Error in ${commandName}:`, error);
-    message.reply('Something went wrong while running that command.').catch(() => {});
+    originalReply('Something went wrong while running that command.').catch(() => {});
+  } finally {
+    message.channel.send = originalSend;
   }
 });
 
