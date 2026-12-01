@@ -1,5 +1,9 @@
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } = require('discord.js');
-const { getUser } = require('../utils/database');
+const {
+  getUser,
+  adjustUserPoints,
+  randInt,
+} = require('../utils/database');
 const { buildPlayerCombatant, simulateBattle } = require('../utils/battleEngine');
 
 module.exports = {
@@ -70,14 +74,24 @@ module.exports = {
       const combatantsA = teamA.map(buildPlayerCombatant);
       const combatantsB = teamB.map(buildPlayerCombatant);
       const result = simulateBattle(combatantsA, combatantsB);
+
       const winnerUser = result.winner === 'A' ? challenger : opponent;
+      const loserUser = result.winner === 'A' ? opponent : challenger;
+
+      const pointsWon = randInt(35, 40);
+      const pointsLost = randInt(10, 16);
+
+      const winnerRank = adjustUserPoints(winnerUser.id, pointsWon);
+      const loserRank = adjustUserPoints(loserUser.id, -pointsLost);
 
       const resultEmbed = new EmbedBuilder()
         .setColor(0x2ecc71)
         .setTitle(`${winnerUser.username} Wins the Dragon Duel!`)
         .setDescription(
           `**${challenger.username}** vs **${opponent.username}**\n\n` +
-            `${result.logs.join('\n') || 'An intense clash of dragons!'}`
+            `${result.logs.join('\n') || 'An intense clash of dragons!'}\n\n` +
+            `**${winnerUser.username}:** +${pointsWon} Points ${winnerRank.rank.icon} (${winnerRank.points.toLocaleString()} pts)\n` +
+            `**${loserUser.username}:** -${pointsLost} Points ${loserRank.rank.icon} (${loserRank.points.toLocaleString()} pts)`
         );
 
       await interaction.update({ embeds: [resultEmbed], components: [] });
@@ -90,4 +104,3 @@ module.exports = {
     });
   },
 };
-
