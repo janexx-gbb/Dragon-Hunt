@@ -98,6 +98,26 @@ function saveDB(data) {
   fs.writeFileSync(dbPath, JSON.stringify(data, null, 2));
 }
 
+function wipeAllUsersDB() {
+  saveDB({});
+}
+
+function generateUniqueUserCode(db = {}, currentId = null) {
+  const usedCodes = new Set(
+    Object.entries(db)
+      .filter(([id]) => !currentId || String(id) !== String(currentId))
+      .map(([, rec]) => String(rec?.userCode || ''))
+      .filter((code) => /^\d{7}$/.test(code))
+  );
+
+  let code = '';
+  do {
+    code = String(randInt(1000000, 9999999));
+  } while (usedCodes.has(code));
+
+  return code;
+}
+
 function computeDragonPowerValue(dragon) {
   if (!dragon || typeof dragon !== 'object') return 0;
   const rarityKey = RARITIES[dragon.rarity] ? dragon.rarity : 'COMMON';
@@ -144,12 +164,28 @@ function formatDragonPower(rawValue) {
   return Math.floor(val).toLocaleString();
 }
 
-function normalizeUserRecord(raw = {}) {
+function normalizeUserRecord(raw = {}, existingDb = null, userId = null) {
   const u = raw && typeof raw === 'object' ? raw : {};
   const dragons = Array.isArray(u.dragons) ? u.dragons : [];
   const team = Array.isArray(u.team) ? u.team : [];
   const badges = Array.isArray(u.badges) ? u.badges : [];
   const eggs = Array.isArray(u.eggs) ? u.eggs : [];
+
+  const existingCode = String(u.userCode || '').trim();
+  const userCode = /^\d{7}$/.test(existingCode)
+    ? existingCode
+    : generateUniqueUserCode(existingDb || {}, userId);
+
+  const banInfo =
+    u.ban && typeof u.ban === 'object' && u.ban.active
+      ? {
+          active: true,
+          permanent: Boolean(u.ban.permanent),
+          expiresAt: u.ban.permanent ? null : Number(u.ban.expiresAt || 0) || null,
+          reason: typeof u.ban.reason === 'string' && u.ban.reason.trim() ? u.ban.reason.trim() : 'Banned by admin',
+          bannedAt: Number(u.ban.bannedAt || Date.now()),
+        }
+      : null;
 
   const normalizedDragons = dragons.map((d, idx) => {
     const rarityKey = RARITIES[d.rarity] ? d.rarity : 'COMMON';
@@ -193,6 +229,8 @@ function normalizeUserRecord(raw = {}) {
       : normalizedDragons[0]?.id || null;
 
   const user = {
+    userCode,
+    ban: banInfo,
     coins: Number.isFinite(Number(u.coins)) ? Number(u.coins) : 200,
     dust: Number.isFinite(Number(u.dust)) ? Number(u.dust) : 0,
     exoticPity: Number.isFinite(Number(u.exoticPity)) ? Number(u.exoticPity) : 0,
@@ -262,21 +300,68 @@ function getUserLeaderboardPosition(userId) {
 function getUser(userId) {
   const db = loadDB();
   const key = String(userId);
-  const normalized = normalizeUserRecord(db[key]);
+  const normalized = normalizeUserRecord(db[key], db, key);
   db[key] = normalized;
   saveDB(db);
-  return normalizeUserRecord(db[key]);
+  return normalizeUserRecord(db[key], db, key);
 }
 
 function updateUser(userId, updater) {
   const db = loadDB();
   const key = String(userId);
-  const current = normalizeUserRecord(db[key]);
+  const current = normalizeUserRecord(db[key], db, key);
   const next = typeof updater === 'function' ? updater(current) : { ...current, ...updater };
-  const normalizedNext = normalizeUserRecord(next);
+  const normalizedNext = normalizeUserRecord(next, db, key);
   db[key] = normalizedNext;
   saveDB(db);
-  return normalizeUserRecord(db[key]);
+  return normalizeUserRecord(db[key], db, key);
+}
+
+function findUserByUserCode(userCode) {
+  const cleanCode = String(userCode || '').trim();
+  if (!/^\d{7}$/.test(cleanCode)) return null;
+
+  const db = loadDB();
+  let changed = false;
+
+  for (const [discordId, rawRecord] of Object.entries(db)) {
+    const normalized = normalizeUserRecord(rawRecord, db, discordId);
+    if (JSON.stringify(rawRecord) !== JSON.stringify(normalized)) {
+      db[discordId] = normalized;
+      changed = true;
+    }
+    if (String(normalized.userCode) === cleanCode) {
+      if (changed) saveDB(db);
+      return {
+        discordId,
+        userCode: normalized.userCode,
+        user: normalized,
+      };
+    }
+  }
+
+  if (changed) saveDB(db);
+  return null;
+}
+
+function getBanStatus(userId) {
+  const user = getUser(userId);
+  if (!user.ban || !user.ban.active) {
+    return { banned: false, ban: null };
+  }
+
+  if (!user.ban.permanent && user.ban.expiresAt && Date.now() >= Number(user.ban.expiresAt)) {
+    updateUser(userId, (u) => {
+      u.ban = null;
+      return u;
+    });
+    return { banned: false, ban: null };
+  }
+
+  return {
+    banned: true,
+    ban: user.ban,
+  };
 }
 
 function hasCaughtSpeciesBefore(user, speciesId) {
@@ -520,8 +605,11 @@ module.exports = {
   randInt,
   loadDB,
   saveDB,
+  wipeAllUsersDB,
   getUser,
   updateUser,
+  findUserByUserCode,
+  getBanStatus,
   hasCaughtSpeciesBefore,
   addDragonToUser,
   computeDragonPowerValue,
