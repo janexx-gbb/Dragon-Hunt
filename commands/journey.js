@@ -1,5 +1,10 @@
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } = require('discord.js');
-const { getUser, updateUser } = require('../utils/database');
+const {
+  getUser,
+  updateUser,
+  adjustUserPoints,
+  randInt,
+} = require('../utils/database');
 const { WORLDS } = require('../data/worlds');
 const { CURRENCY_ICONS } = require('../data/item');
 const { getXpRequiredForLevel } = require('../data/dragons');
@@ -106,6 +111,7 @@ module.exports = {
 
       if (result.winner === 'A') {
         let unlockedNext = false;
+        const pointsGained = randInt(12, 20);
 
         updateUser(userId, (u) => {
           u.coins = (u.coins || 0) + opponent.rewardCoins;
@@ -127,10 +133,13 @@ module.exports = {
           return u;
         });
 
+        const rankUpdate = adjustUserPoints(userId, pointsGained);
+
         const rewardLines = [
           `+${opponent.rewardCoins} ${CURRENCY_ICONS.coins}`,
           opponent.rewardDust ? `+${opponent.rewardDust} ${CURRENCY_ICONS.dust}` : null,
           `+${opponent.rewardXp} Dragon EXP to team`,
+          `+${pointsGained} Rank Points ${rankUpdate.rank.icon} (${rankUpdate.points.toLocaleString()} pts)`,
           unlockedNext ? `Unlocked **World ${(latestUser.world || 1) + 1}**!` : null,
         ]
           .filter(Boolean)
@@ -146,11 +155,15 @@ module.exports = {
 
         await interaction.update({ content: null, embeds: [winEmbed], components: [] });
       } else {
+        const pointsLost = randInt(5, 11);
+        const rankUpdate = adjustUserPoints(userId, -pointsLost);
+
         const loseEmbed = new EmbedBuilder()
           .setColor(0xe74c3c)
           .setTitle(`Defeated by ${opponent.name}...`)
           .setDescription(
             `${result.logs.join('\n') || 'Your squad was knocked out!'}\n\n` +
+              `**Rank Penalty:** -${pointsLost} Rank Points ${rankUpdate.rank.icon} (${rankUpdate.points.toLocaleString()} pts)\n` +
               `Feed your dragons in \`.dragon <id>\` or recruit stronger dragons with \`.dh\`!`
           );
 
@@ -165,4 +178,3 @@ module.exports = {
     });
   },
 };
-
