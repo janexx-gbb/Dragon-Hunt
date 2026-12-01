@@ -11,6 +11,13 @@ const {
   ButtonStyle,
   PermissionsBitField,
 } = require('discord.js');
+const {
+  grantPlayerExp,
+  updateUser,
+  randInt,
+  EGG_ICON,
+} = require('./utils/database');
+const { DRAGONS, rollDragonStats } = require('./data/dragons');
 
 const client = new Client({
   intents: [
@@ -22,6 +29,125 @@ const client = new Client({
 
 client.commands = new Collection();
 const prefix = '.';
+
+const EGG_RARITY_ODDS = [
+  { rarity: 'COMMON', chance: 45 },
+  { rarity: 'RARE', chance: 20 },
+  { rarity: 'EPIC', chance: 13 },
+  { rarity: 'LEGENDARY', chance: 8 },
+  { rarity: 'MYTHIC', chance: 1.2 },
+];
+
+function rollEggDragonSpecies() {
+  const totalWeight = EGG_RARITY_ODDS.reduce((sum, item) => sum + item.chance, 0);
+  let pick = Math.random() * totalWeight;
+  let chosenRarity = 'COMMON';
+
+  for (const item of EGG_RARITY_ODDS) {
+    if (pick < item.chance) {
+      chosenRarity = item.rarity;
+      break;
+    }
+    pick -= item.chance;
+  }
+
+  const matching = DRAGONS.filter((d) => d.rarity === chosenRarity);
+  if (matching.length > 0) {
+    return matching[randInt(0, matching.length - 1)];
+  }
+  return DRAGONS[0];
+}
+
+function advanceHatchingEggsOnEncounter(userId) {
+  const hatchedDragons = [];
+
+  updateUser(userId, (user) => {
+    user.encountersCount = Number(user.encountersCount || 0) + 1;
+    const eggs = Array.isArray(user.eggs) ? user.eggs : [];
+    const remainingEggs = [];
+
+    for (const egg of eggs) {
+      if (!egg) continue;
+      if (egg.status !== 'hatching') {
+        remainingEggs.push(egg);
+        continue;
+      }
+
+      const required = Math.max(1, Math.min(20, Number(egg.encountersRequired || randInt(1, 20))));
+      const nextProgress = Number(egg.encountersProgress || 0) + 1;
+
+      if (nextProgress >= required) {
+        const species = rollEggDragonSpecies();
+        const baseStats = rollDragonStats(species.rarity, 1, false);
+        const id = Number(user.nextDragonId || 1);
+        const created = {
+          id,
+          speciesId: species.id,
+          name: species.name,
+          icon: species.icon,
+          rarity: species.rarity,
+          shiny: false,
+          rebirths: 0,
+          level: 1,
+          xp: 0,
+          baseStats,
+          basePower: randInt(1197, 23813),
+          caughtAt: new Date().toLocaleString('en-US', {
+            year: 'numeric',
+            month: 'short',
+            day: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit',
+          }),
+        };
+
+        user.dragons.push(created);
+        if (!user.activeDragonId) {
+          user.activeDragonId = created.id;
+        }
+        user.nextDragonId = id + 1;
+        hatchedDragons.push(created);
+      } else {
+        remainingEggs.push({
+          ...egg,
+          encountersRequired: required,
+          encountersProgress: nextProgress,
+        });
+      }
+    }
+
+    user.eggs = remainingEggs;
+    return user;
+  });
+
+  return hatchedDragons;
+}
+
+async function processPlayerProgression(message, userId, xpGain, isHuntEncounter = false) {
+  const levelUps = grantPlayerExp(userId, xpGain);
+  const hatchedDragons = isHuntEncounter ? advanceHatchingEggsOnEncounter(userId) : [];
+
+  for (const lu of levelUps) {
+    const lvlEmbed = new EmbedBuilder()
+      .setColor(0x2ecc71)
+      .setTitle('🎉 Player Level Up!')
+      .setDescription(
+        `${message.author} reached **Player Level ${lu.newLevel}**!\n` +
+          `Reward: **${lu.reward.label}**`
+      );
+    await message.channel.send({ embeds: [lvlEmbed] }).catch(() => {});
+  }
+
+  for (const dragon of hatchedDragons) {
+    const hatchEmbed = new EmbedBuilder()
+      .setColor(0xf1c40f)
+      .setTitle(`${EGG_ICON} Dragon Egg Hatched!`)
+      .setDescription(
+        `${message.author} hatched **${dragon.name}** ${dragon.icon} (\`#${dragon.id}\` • Lv.${dragon.level})!`
+      );
+    await message.channel.send({ embeds: [hatchEmbed] }).catch(() => {});
+  }
+}
 
 // Safely load all commands from ./commands
 const commandsPath = path.join(__dirname, 'commands');
@@ -111,10 +237,16 @@ client.on('guildCreate', async (guild) => {
   }
 });
 
-// Prefix Command Handler (.)
+// Prefix Command Handler (.) + Chat EXP
 client.on('messageCreate', async (message) => {
-  if (message.author.bot || !message.content.startsWith(prefix)) return;
-  if (message.content.startsWith('..')) return;
+  if (message.author.bot) return;
+
+  const isCommand = message.content.startsWith(prefix) && !message.content.startsWith('..');
+
+  if (!isCommand) {
+    await processPlayerProgression(message, message.author.id, randInt(10, 20), false).catch(() => {});
+    return;
+  }
 
   const args = message.content.slice(prefix.length).trim().split(/ +/);
   const commandName = args.shift()?.toLowerCase();
@@ -128,6 +260,9 @@ client.on('messageCreate', async (message) => {
 
   try {
     await command.execute(message, args, client);
+    const isHuntCommand =
+      command.name === 'dragonhunt' || ['dh', 'hunt'].includes(commandName);
+    await processPlayerProgression(message, message.author.id, randInt(15, 25), isHuntCommand).catch(() => {});
   } catch (error) {
     console.error(`Error in ${commandName}:`, error);
     message.reply('Something went wrong while running that command.').catch(() => {});
