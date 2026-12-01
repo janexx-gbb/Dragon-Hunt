@@ -1,4 +1,3 @@
-
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } = require('discord.js');
 const { getUser, updateUser, addDragonToUser } = require('../utils/database');
 const {
@@ -6,12 +5,21 @@ const {
   rollDragonEncounter,
   rollDragonStats,
   getScaledStats,
+  getDragonTpsPercentage,
 } = require('../data/dragons');
 const { TALISMANS, TALISMAN_ORDER } = require('../data/talismans');
 const { CURRENCY_ICONS, rollTreasureDrop } = require('../data/item');
 
 const activeHunts = new Set();
 const channelTreasures = new Map(); // channelId -> { treasure, expiresAt }
+
+function getEntityEmojiUrl(entity) {
+  if (!entity || typeof entity !== 'object') return null;
+  if (typeof entity.imageUrl === 'string' && entity.imageUrl.trim()) return entity.imageUrl.trim();
+  if (typeof entity.image === 'string' && entity.image.trim()) return entity.image.trim();
+  const match = String(entity.icon || '').match(/^<(a)?:\w+:(\d+)>$/);
+  return match ? `https://cdn.discordapp.com/emojis/${match[2]}.${match[1] ? 'gif' : 'png'}?size=512` : null;
+}
 
 function buildTalismanSummary(talismans) {
   const t = talismans || {};
@@ -106,8 +114,11 @@ module.exports = {
             .setColor(0xf1c40f)
             .setTitle('A Lost Treasure Appeared')
             .setDescription(
-              `You Found **${treasure.name}** ${treasure.icon} Type \`.pickup\` to get it.`
+              `You Found **${treasure.name}** Type \`.pickup\` to get it.`
             );
+
+          const treasureImageUrl = getEntityEmojiUrl(treasure);
+          if (treasureImageUrl) treasureEmbed.setImage(treasureImageUrl);
 
           await searchingMsg.edit({ embeds: [treasureEmbed] }).catch(() => {});
 
@@ -131,10 +142,12 @@ module.exports = {
           .setTitle('A wild Dragon Appears!! 😱')
           .setDescription(
             `You Spotted **${dragon.name}** Use Talisman to seal the dragon.\n\n` +
-              `# ${dragon.icon}\n\n` +
               `=====TALISMAN======\n` +
               `${buildTalismanSummary(currentUser.talismans)}`
           );
+
+        const dragonImageUrl = getEntityEmojiUrl(dragon);
+        if (dragonImageUrl) wildEmbed.setImage(dragonImageUrl);
 
         const components = buildTalismanButtons(currentUser.talismans);
         await searchingMsg.edit({ embeds: [wildEmbed], components }).catch(() => {});
@@ -212,6 +225,7 @@ module.exports = {
           );
 
           const scaled = getScaledStats(savedDragon);
+          const tpsPct = getDragonTpsPercentage(savedDragon);
           const pityText = usedExotic
             ? `\nExotic Pity: ${hitExoticPity ? 'MAX STATS TRIGGERED (Reset to 0/100)' : `${nextPity}/100`}`
             : '';
@@ -220,12 +234,19 @@ module.exports = {
             .setColor(0x2ecc71)
             .setTitle('Dragon Sealed!')
             .setDescription(
-              `${talisman.icon} You sealed **${savedDragon.name}** ${savedDragon.icon} (${rarityInfo.icon})!\n` +
-                `**ID:** \`#${savedDragon.id}\` | **Level:** ${savedDragon.level}\n` +
-                `**Stats:** HP ${scaled.hp} | ATK ${scaled.atk} | DEF ${scaled.def} | SPD ${scaled.spd}\n` +
+              `${talisman.icon} You sealed **${savedDragon.name}** ${rarityInfo.icon}!\n` +
+                `**ID:** \`#${savedDragon.id}\` | **Level:** ${savedDragon.level}\n\n` +
+                `**Stats:** HP| ${scaled.hp}\n` +
+                `ATK| ${scaled.atk}\n` +
+                `DEF| ${scaled.def}\n` +
+                `SPD| ${scaled.spd}\n` +
+                `TPS| ${tpsPct}%\n\n` +
                 `**Reward:** +${coinReward} ${CURRENCY_ICONS.coins} ${isFirstTime ? '(First-Time Catch Bonus!)' : ''}` +
                 pityText
             );
+
+          const savedDragonImageUrl = getEntityEmojiUrl(savedDragon);
+          if (savedDragonImageUrl) caughtEmbed.setImage(savedDragonImageUrl);
 
           await interaction.update({ embeds: [caughtEmbed], components: [] });
         });
