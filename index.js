@@ -58,9 +58,11 @@ function trackCommandMessageOwner(sentMsg, ownerId) {
   }
 }
 
-// Binibilang ang total users na nakapaglaro mula sa users.json
+// Binibilang ang total users na nakapaglaro mula sa players.json / users.json
 function getTotalPlayersCount() {
   const possiblePaths = [
+    path.join(__dirname, 'data', 'players.json'),
+    path.join(__dirname, 'players.json'),
     path.join(__dirname, 'users.json'),
     path.join(__dirname, 'data', 'users.json'),
     path.join(__dirname, 'utils', 'users.json'),
@@ -226,6 +228,61 @@ async function processPlayerProgression(message, userId, xpGain, isHuntEncounter
   }
 }
 
+// Levenshtein distance for typo suggestions (e.g., .cok -> .col)
+function levenshteinDistance(a = '', b = '') {
+  const s = String(a).toLowerCase();
+  const t = String(b).toLowerCase();
+  const dp = Array.from({ length: s.length + 1 }, () => new Array(t.length + 1).fill(0));
+
+  for (let i = 0; i <= s.length; i += 1) dp[i][0] = i;
+  for (let j = 0; j <= t.length; j += 1) dp[0][j] = j;
+
+  for (let i = 1; i <= s.length; i += 1) {
+    for (let j = 1; j <= t.length; j += 1) {
+      const cost = s[i - 1] === t[j - 1] ? 0 : 1;
+      dp[i][j] = Math.min(
+        dp[i - 1][j] + 1,
+        dp[i][j - 1] + 1,
+        dp[i - 1][j - 1] + cost
+      );
+    }
+  }
+  return dp[s.length][t.length];
+}
+
+function getAllRegisteredCommandTriggers() {
+  const triggers = new Set(['ping', 'botinfo']);
+  for (const cmd of client.commands.values()) {
+    if (cmd.name) triggers.add(String(cmd.name).toLowerCase());
+    if (Array.isArray(cmd.aliases)) {
+      for (const alias of cmd.aliases) {
+        if (alias) triggers.add(String(alias).toLowerCase());
+      }
+    }
+  }
+  return Array.from(triggers);
+}
+
+function findClosestCommandSuggestion(typedName) {
+  const query = String(typedName || '').toLowerCase();
+  if (!query || query.length < 2) return null;
+
+  const candidates = getAllRegisteredCommandTriggers();
+  let best = null;
+  let bestScore = Infinity;
+
+  for (const cand of candidates) {
+    const dist = levenshteinDistance(query, cand);
+    const maxAllowed = query.length <= 3 ? 1 : 2;
+    if (dist <= maxAllowed && dist < bestScore) {
+      bestScore = dist;
+      best = cand;
+    }
+  }
+
+  return best ? `${prefix}${best}` : null;
+}
+
 // Safely load all commands from ./commands
 const commandsPath = path.join(__dirname, 'commands');
 if (fs.existsSync(commandsPath)) {
@@ -234,7 +291,7 @@ if (fs.existsSync(commandsPath)) {
     try {
       const command = require(path.join(commandsPath, file));
       if (command && command.name && typeof command.execute === 'function') {
-        client.commands.set(command.name, command);
+        client.commands.set(String(command.name).toLowerCase(), command);
       }
     } catch (err) {
       console.warn(`Skipped loading ${file}:`, err.message);
@@ -437,9 +494,15 @@ client.on('messageCreate', async (message) => {
 
   const command =
     client.commands.get(commandName) ||
-    client.commands.find((cmd) => cmd.aliases && cmd.aliases.includes(commandName));
+    client.commands.find((cmd) => Array.isArray(cmd.aliases) && cmd.aliases.includes(commandName));
 
-  if (!command) return;
+  if (!command) {
+    const suggestion = findClosestCommandSuggestion(commandName);
+    if (suggestion) {
+      return message.reply(`Oops! Do you mean \`${suggestion}\`?`).catch(() => {});
+    }
+    return;
+  }
 
   // I-wrap ang message.reply at message.channel.send para ma-track lahat ng interactive components
   const authorId = String(message.author.id);
