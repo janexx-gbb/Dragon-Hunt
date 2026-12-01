@@ -16,8 +16,12 @@ const {
   updateUser,
   randInt,
   EGG_ICON,
+  getBanStatus,
+  getBotMaintenance,
 } = require('./utils/database');
 const { DRAGONS, rollDragonStats } = require('./data/dragons');
+
+const OWNER_ID = '577718126611791872';
 
 const client = new Client({
   intents: [
@@ -241,7 +245,37 @@ client.on('guildCreate', async (guild) => {
 client.on('messageCreate', async (message) => {
   if (message.author.bot) return;
 
+  const isOwner = String(message.author.id) === OWNER_ID;
   const isCommand = message.content.startsWith(prefix) && !message.content.startsWith('..');
+
+  // 1. Global Maintenance Mode Check (.admin disable / .admin enable)
+  const maintenance = getBotMaintenance();
+  if (maintenance.disabled && !isOwner) {
+    if (isCommand) {
+      return message
+        .reply(`🔧 **Maintenance Mode:** ${maintenance.reason}`)
+        .catch(() => {});
+    }
+    return;
+  }
+
+  // 2. Global Bot-Level Ban Check (.admin ban / .admin unban)
+  if (!isOwner) {
+    const banCheck = getBanStatus(message.author.id);
+    if (banCheck.banned) {
+      if (isCommand) {
+        const untilText = banCheck.ban.permanent
+          ? 'Permanent'
+          : `Until <t:${Math.floor(Number(banCheck.ban.expiresAt) / 1000)}:R>`;
+        return message
+          .reply(
+            `⛔ You are banned from using this bot.\n• **Duration:** ${untilText}\n• **Reason:** ${banCheck.ban.reason}`
+          )
+          .catch(() => {});
+      }
+      return;
+    }
+  }
 
   if (!isCommand) {
     await processPlayerProgression(message, message.author.id, randInt(10, 20), false).catch(() => {});
