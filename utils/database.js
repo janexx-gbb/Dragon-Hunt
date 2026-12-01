@@ -199,6 +199,8 @@ function normalizeUserRecord(raw = {}) {
     playerLevel: Math.max(1, Math.min(MAX_PLAYER_LEVEL, Number(u.playerLevel || 1))),
     playerXp: Math.max(0, Number(u.playerXp || 0)),
     points: Number.isFinite(Number(u.points)) ? Math.max(0, Number(u.points)) : 0,
+    world: Math.max(1, Number(u.world || 1)),
+    worldWins: Math.max(0, Number(u.worldWins || 0)),
     badges,
     activeDragonId,
     eggs,
