@@ -1,113 +1,110 @@
-const { EmbedBuilder, AttachmentBuilder } = require('discord.js');
-const { getUser, getRankInfo, REBIRTH_ICON, EGG_ICON, computeDragonPowerValue } = require('../utils/database');
-const { getScaledStats } = require('../data/dragons');
+const { EmbedBuilder } = require('discord.js');
+const {
+  getUser,
+  getRankInfo,
+  getUserLeaderboardPosition,
+  formatDragonPower,
+  REBIRTH_ICON,
+} = require('../utils/database');
+
+function getEmojiCdnUrl(iconOrUrl) {
+  if (!iconOrUrl || typeof iconOrUrl !== 'string') return null;
+  const trimmed = iconOrUrl.trim();
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  const match = trimmed.match(/^<(a)?:\w+:(\d+)>$/);
+  if (!match) return null;
+  const ext = match[1] ? 'gif' : 'png';
+  return `https://cdn.discordapp.com/emojis/${match[2]}.${ext}?size=512`;
+}
+
+function getDragonImageUrl(dragon) {
+  if (!dragon || typeof dragon !== 'object') return null;
+  if (typeof dragon.imageUrl === 'string' && dragon.imageUrl.trim()) return dragon.imageUrl.trim();
+  if (typeof dragon.image === 'string' && dragon.image.trim()) return dragon.image.trim();
+  return getEmojiCdnUrl(dragon.icon);
+}
 
 module.exports = {
   name: 'profile',
-  aliases: ['p', 'me', 'stats'],
-  description: 'View your cleaned-up user profile',
+  aliases: ['p', 'me', 'stats', 'tamer'],
+  description: 'View your user profile',
   async execute(message) {
     const targetUser = message.mentions.users.first() || message.author;
     const data = getUser(targetUser.id);
+
     const points = Number(data.points || 0);
     const rankInfo = getRankInfo(points);
     const leaderboardPos = getUserLeaderboardPosition(targetUser.id);
+    const dpFormatted = formatDragonPower(data.totalDragonPower || 0);
 
-    // Kunin ang active dragon o ang unang dragon kung wala pang active
-    const activeDragonId = data.activeDragonId;
-    let activeDragon = data.dragons.find(d => d.id === activeDragonId);
-    if (!activeDragon && data.dragons.length > 0) {
-      activeDragon = data.dragons[0];
-    }
+    const dragons = Array.isArray(data.dragons) ? data.dragons : [];
+    const activeDragon =
+      dragons.find((d) => Number(d.id) === Number(data.activeDragonId)) ||
+      dragons[0] ||
+      null;
 
-    const badgesDisplay = (data.badges && data.badges.length > 0)
-      ? data.badges.map(b => b.icon).join(' ')
-      : '—';
+    const badgeDisplay =
+      Array.isArray(data.badges) && data.badges.length > 0
+        ? data.badges
+            .map((b) => (typeof b === 'string' ? b : b?.icon))
+            .filter(Boolean)
+            .join(' ')
+        : '—';
 
-    let embed = new EmbedBuilder()
-      .setColor(rankInfo.color || 0x2b2d31)
-      .setAuthor({
-        name: `${targetUser.username}'s Profile`,
-        iconURL: targetUser.displayAvatarURL(),
-      })
-      .setDescription('**USER DISCORD PROFILE**') // Header na nka-center sa description
-      .setThumbnail(targetUser.displayAvatarURL({ size: 512 })) // Mas malaki ang thumbnail
-
-    // Unang Column (User Data) at Ikalawang Column (Points Data)
-    embed.addFields(
-      {
-        name: '\u200b', // Blank name para sa padding
-        value: `**User:** ${targetUser.username}\n**DP:** ${data.totalDragonPower.toLocaleString()}\n**TD:** ${data.dragons.length}`,
-        inline: true,
-      },
-      {
-        name: '\u200b',
-        value: `**Points:** ${points.toLocaleString()}\n**Ranking:** #${leaderboardPos}\n**Badges:** ${badgesDisplay}`,
-        inline: true,
-      },
-    );
-
-    // Divider Stats
-    embed.addFields({ name: '\u200b', value: '===================== **STATS** =====================' });
-
-    // Rank Info Section (Kaliwa) at Active Dragon Section (Kanan)
     const rebirthCount = Math.max(0, Math.min(5, Number(activeDragon?.rebirths || 0)));
-    const rebirthStars = rebirthCount > 0 ? REBIRTH_ICON.repeat(rebirthCount) : '';
-    const dragonLevel = activeDragon?.level || 1;
+    const rebirthStars = rebirthCount > 0 ? `\n${REBIRTH_ICON.repeat(rebirthCount)}` : '';
 
-    // Kung may active dragon, ipakita ang stats nito
-    if (activeDragon) {
-      const dragonRarityInfo = RARITIES[activeDragon.rarity] || RARITIES.COMMON;
+    const leftStatsValue = `${rankInfo.icon}`;
+    const rightStatsValue = activeDragon
+      ? `${activeDragon.icon}\n**Lvl.${activeDragon.level || 1}**${rebirthStars}`
+      : `None\nUse \`.dh\` to catch`;
 
-      embed.addFields(
+    const embed = new EmbedBuilder()
+      .setColor(0x2b2d31)
+      .setDescription('**USER DISCORD PROFILE**')
+      .setThumbnail(targetUser.displayAvatarURL({ size: 512 }))
+      .addFields(
         {
-          name: `${activeDragon.rarity} — **${rankInfo.name}**`,
-          value: `${rankInfo.icon}`, // Icon lang ang kailangan, pinalaki na natin via thumbnail
+          name: '\u200b',
+          value:
+            `**User:** ${targetUser.username}\n` +
+            `**DP:** ${dpFormatted}\n` +
+            `**TD:** ${dragons.length}`,
           inline: true,
         },
         {
-          name: `${dragonRarityInfo.icon} — **${activeDragon.name}**`,
-          value: `${activeDragon.icon}\n**Lvl.** ${dragonLevel}${rebirthStars}`,
+          name: '\u200b',
+          value:
+            `| **Points:** ${points.toLocaleString()}\n` +
+            `| **Ranking:** #${leaderboardPos}\n` +
+            `| **Badge:** ${badgeDisplay}`,
           inline: true,
         },
+        {
+          name: '\u200b',
+          value: '=================**STATS**=================',
+          inline: false,
+        },
+        {
+          name: `${rankInfo.name.toUpperCase()}`,
+          value: leftStatsValue,
+          inline: true,
+        },
+        {
+          name: activeDragon ? `${activeDragon.name.toUpperCase()}` : 'NO ACTIVE DRAGON',
+          value: rightStatsValue,
+          inline: true,
+        }
       );
-    } else {
-      // Kung walang active dragon
-      embed.addFields(
-        {
-          name: `**${rankInfo.name}**`,
-          value: `${rankInfo.icon}`,
-          inline: true,
-        },
-        {
-          name: '**No Active Dragon**',
-          value: 'Use `.dh` to find a dragon\nor `.team add <id>` to set one.',
-          inline: true,
-        },
-      );
+
+    const showcaseImageUrl = activeDragon
+      ? getDragonImageUrl(activeDragon)
+      : getEmojiCdnUrl(rankInfo.icon);
+
+    if (showcaseImageUrl) {
+      embed.setImage(showcaseImageUrl);
     }
-
-    // Opsyonal: Maglagay ng attachment para sa Rank Icon kung gusto mong kasing laki ng Dragon Image
-    // Pero dahil ginamit na natin ang User Avatar sa Thumbnail, okay na itong layout.
 
     await message.reply({ embeds: [embed] });
   },
 };
-
-// Helper function na wala sa orihinal na snippet pero kailangan para sa leaderboard position
-function getUserLeaderboardPosition(userId) {
-  const db = loadDB(); // Import galing sa database.js
-  const entries = Object.entries(db).map(([id, raw]) => ({
-    id,
-    points: Math.max(0, Number(raw?.points || 0)),
-    dp: Math.max(0, Number(raw?.totalDragonPower || 0)),
-  }));
-
-  entries.sort((a, b) => {
-    if (b.points !== a.points) return b.points - a.points;
-    return b.dp - a.dp;
-  });
-
-  const idx = entries.findIndex((e) => e.id === String(userId));
-  return idx === -1 ? Math.max(1, entries.length) : idx + 1;
-}
