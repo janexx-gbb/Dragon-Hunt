@@ -5,16 +5,22 @@ const { CURRENCY_ICONS } = require('../data/item');
 module.exports = {
   name: 'balance',
   aliases: ['bal', 'wallet'],
-  description: 'View your Dragon Coins and Dust',
+  description: 'View your balance',
   async execute(message) {
-    const user = getUser(message.author.id);
+    const targetUser = message.mentions.users.first() || message.author;
+    const user = getUser(targetUser.id);
+    const coins = Number(user.coins || 0).toLocaleString();
+    const shardsOrDust = Number(user.dust || 0).toLocaleString();
 
     const embed = new EmbedBuilder()
-      .setColor(0xf1c40f)
-      .setTitle(`${message.author.username}'s Balance`)
+      .setColor(0xf48fb1)
+      .setTitle(`${targetUser.username}'s balance`)
+      .setThumbnail(targetUser.displayAvatarURL({ size: 256 }))
       .setDescription(
-        `${CURRENCY_ICONS.coins}: ${(user.coins || 0).toLocaleString()}\n` +
-          `${CURRENCY_ICONS.dust}: ${(user.dust || 0).toLocaleString()}`
+        `**Pokécoins** ${CURRENCY_ICONS.coins}\n` +
+          `${coins}\n\n` +
+          `**Shards** ${CURRENCY_ICONS.dust}\n` +
+          `${shardsOrDust}`
       );
 
     await message.reply({ embeds: [embed] });
