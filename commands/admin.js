@@ -6,6 +6,11 @@ const {
   addDragonToUser,
   getRankInfo,
   wipeAllUsersDB,
+  getBotMaintenance,
+  setBotMaintenance,
+  enableTesterMode,
+  disableTesterMode,
+  formatDragonPower,
 } = require('../utils/database');
 const {
   RARITIES,
@@ -55,7 +60,7 @@ function parseDurationMs(raw) {
   };
 }
 
-function resolveTargetPlayer(message, rawToken) {
+async function resolveTargetPlayer(message, rawToken) {
   const mentioned = message.mentions.users.first();
   if (mentioned) {
     return {
@@ -67,7 +72,9 @@ function resolveTargetPlayer(message, rawToken) {
 
   if (!rawToken) return null;
   const cleaned = String(rawToken).replace(/[<@!>]/g, '').trim();
+  const lowerQuery = cleaned.toLowerCase();
 
+  // 1. 7-digit User ID (userCode)
   if (/^\d{7}$/.test(cleaned)) {
     const foundByCode = findUserByUserCode(cleaned);
     if (foundByCode) {
@@ -79,12 +86,40 @@ function resolveTargetPlayer(message, rawToken) {
     }
   }
 
+  // 2. Discord Snowflake ID (17-20 digits)
   if (/^\d{17,20}$/.test(cleaned)) {
     return {
       discordId: cleaned,
       displayName: `User (${cleaned})`,
       user: getUser(cleaned),
     };
+  }
+
+  // 3. Server Member Username or Display Name
+  if (message.guild) {
+    const members = await message.guild.members
+      .fetch({ query: cleaned, limit: 10 })
+      .catch(() => message.guild.members.cache);
+
+    const matched =
+      members.find(
+        (m) =>
+          m.user.username.toLowerCase() === lowerQuery ||
+          m.displayName.toLowerCase() === lowerQuery
+      ) ||
+      members.find(
+        (m) =>
+          m.user.username.toLowerCase().includes(lowerQuery) ||
+          m.displayName.toLowerCase().includes(lowerQuery)
+      );
+
+    if (matched) {
+      return {
+        discordId: String(matched.user.id),
+        displayName: matched.user.username,
+        user: getUser(matched.user.id),
+      };
+    }
   }
 
   return null;
@@ -103,14 +138,14 @@ function buildDragonCatalogEmbed(page = 1) {
           const rIcon = RARITIES[d.rarity]?.icon || '';
           return `\`ID: ${d.id}\` ${d.icon} **${d.name}** ${rIcon}`;
         })
-      : ['Walang nahanap na dragon species sa `data/dragons.js`.'];
+      : ['No dragon species found in `data/dragons.js`.'];
 
   return new EmbedBuilder()
     .setColor(0x5865f2)
     .setTitle('🐉 DRAGON ID LIST')
     .setDescription(lines.join('\n'))
     .setFooter({
-      text: `Page ${safePage}/${totalPages} • Gamitin: .admin givedragon <7-digit-id> <dragon-id>`,
+      text: `Page ${safePage}/${totalPages} • Usage: .admin givedragon <username|7-digit-id> <dragon-id>`,
     });
 }
 
@@ -129,29 +164,76 @@ function findDragonSpecies(query) {
 module.exports = {
   name: 'admin',
   aliases: ['adm', 'mod'],
-  description: 'Bot owner commands for managing players, dragons, points, bans, and database',
+  description: 'Bot owner commands for managing players, dragons, economy, points, bans, tester mode, and maintenance',
   async execute(message, args) {
     if (!isAuthorizedAdmin(message)) {
-      return message.reply('❌ Bot owner lang ang pwedeng gumamit ng command na ito.');
+      return message.reply('❌ Only the bot owner can use this command.');
     }
 
     const sub = String(args?.[0] || '').toLowerCase();
 
     if (!sub) {
+      const maint = getBotMaintenance();
+      const statusBadge = maint.disabled ? '🔴 DISABLED (Maintenance)' : '🟢 ENABLED (Online)';
+
       const helpEmbed = new EmbedBuilder()
         .setColor(0x2b2d31)
         .setTitle('🛠️ OWNER ADMIN COMMANDS')
         .setDescription(
-          '• `.admin givedragon` — Tingnan ang listahan ng Dragons at kanilang IDs\n' +
-            '• `.admin givedragon <7-digit-id> <dragon-id>` — Magbigay ng dragon sa player (random stats base sa rarity)\n' +
-            '• `.admin resetpoints <7-digit-id>` — I-reset sa `0` ang points ng user\n' +
-            '• `.admin ban <7-digit-id> <duration|perm> [reason]` — Bot-only ban (e.g. `1h`, `7d`, `perm`)\n' +
-            '• `.admin unban <7-digit-id>` — Tanggalin ang bot ban ng user\n' +
-            '• `.admin wiped confirm` — Burahin ang lahat ng user data sa `players.json`'
+          `**Bot Status:** ${statusBadge}\n\n` +
+            '• `.admin givedragon` — View the list of Dragons and their IDs\n' +
+            '• `.admin givedragon <user|7-digit-id> <dragon-id>` — Give a dragon to a player\n' +
+            '• `.admin givecoins <user|7-digit-id> <amount>` — Add or deduct Dragon Coins\n' +
+            '• `.admin giveshards <user|7-digit-id> <amount>` — Add or deduct Shards\n' +
+            '• `.admin setpoints <user|7-digit-id> <amount>` — Set a player\'s exact Rank Points\n' +
+            '• `.admin resetpoints <user|7-digit-id>` — Reset a player\'s Rank Points to `0`\n' +
+            '• `.admin ban <user|7-digit-id> <duration|perm> [reason]` — Bot-only ban (e.g., `1h`, `7d`, `perm`)\n' +
+            '• `.admin unban <user|7-digit-id>` — Remove a player\'s bot ban\n' +
+            '• `.admin add testermode <user|7-digit-id>` — Enable Tester Mode (max dragons, max stats/rebirths, inf coins/shards)\n' +
+            '• `.admin remove testermode <user|7-digit-id>` — Disable Tester Mode and restore original user data\n' +
+            '• `.admin disable [reason]` — Disable the bot for maintenance (Owner bypasses)\n' +
+            '• `.admin enable` — Enable the bot back for all players\n' +
+            '• `.admin wiped confirm` — Wipe all user records from `players.json`'
         );
       return message.reply({ embeds: [helpEmbed] });
     }
 
+    // .admin add testermode <user|7-digit-id> / .admin remove testermode <user|7-digit-id>
+    if (sub === 'add' || sub === 'remove') {
+      const feature = String(args[1] || '').toLowerCase();
+      if (feature !== 'testermode' && feature !== 'tester') {
+        return message.reply('❌ Usage: `.admin add testermode <user|7-digit-id>` or `.admin remove testermode <user|7-digit-id>`');
+      }
+
+      const target = await resolveTargetPlayer(message, args[2]);
+      if (!target) {
+        return message.reply(`❌ Usage: \`.admin ${sub} testermode <username|7-digit-id>\``);
+      }
+
+      if (sub === 'add') {
+        const updated = enableTesterMode(target.discordId);
+        return message.reply(
+          `🧪 **TESTER MODE ENABLED** for **${target.displayName}** (\`User ID: ${updated.userCode}\`)!\n` +
+            `• **Coins & Shards:** ∞ (Max/Infinite)\n` +
+            `• **Dragons:** All species unlocked at **Lvl.50**, **5 Rebirths**, and **Max Stats**\n` +
+            `• **Total DP:** ${formatDragonPower(updated.totalDragonPower)} *(Original data safely backed up)*`
+        );
+      }
+
+      const restoredResult = disableTesterMode(target.discordId);
+      if (!restoredResult.restored) {
+        return message.reply(
+          `ℹ️ **${target.displayName}** (\`User ID: ${restoredResult.user.userCode}\`) is not currently in Tester Mode.`
+        );
+      }
+
+      return message.reply(
+        `🔄 **TESTER MODE REMOVED** for **${target.displayName}** (\`User ID: ${restoredResult.user.userCode}\`)!\n` +
+          `• Original user data has been restored (**Coins:** ${restoredResult.user.coins.toLocaleString()} | **Shards:** ${restoredResult.user.dust.toLocaleString()} | **Dragons:** ${restoredResult.user.dragons.length}).`
+      );
+    }
+
+    // 1. .admin givedragon
     if (sub === 'givedragon') {
       const targetArg = args[1];
       const dragonArg = args.slice(2).join(' ').trim();
@@ -164,17 +246,17 @@ module.exports = {
         return message.reply({ embeds: [buildDragonCatalogEmbed(pageNum)] });
       }
 
-      const target = resolveTargetPlayer(message, targetArg);
+      const target = await resolveTargetPlayer(message, targetArg);
       if (!target) {
         return message.reply(
-          '❌ Hindi nahanap ang player. Gumamit ng **7-digit User ID** mula sa `.profile` (o `@mention`).'
+          '❌ Player not found. Use a **username**, `@mention`, or **7-digit User ID** from `.profile`.'
         );
       }
 
       const species = findDragonSpecies(dragonArg);
       if (!species) {
         const catalogEmbed = buildDragonCatalogEmbed(1).setTitle(
-          `❌ Dragon "${dragonArg}" not found — Narito ang Dragon IDs:`
+          `❌ Dragon "${dragonArg}" not found — Available Dragon IDs:`
         );
         return message.reply({ embeds: [catalogEmbed] });
       }
@@ -188,41 +270,110 @@ module.exports = {
 
       const result = addDragonToUser(target.discordId, species, rolledStats, false);
       return message.reply(
-        `✅ Naibigay na ang ${species.icon} **${species.name}** ${rarityObj.icon} (\`ID: ${species.id}\`) kay **${target.displayName}** (\`User ID: ${target.user.userCode}\`)!\n` +
+        `✅ Gave ${species.icon} **${species.name}** ${rarityObj.icon} (\`ID: ${species.id}\`) to **${target.displayName}** (\`User ID: ${target.user.userCode}\`)!\n` +
           `• **Instance:** #${result.dragon.id} • **TPS:** ${tps}%\n` +
           `• **HP:** ${rolledStats.hp} | **ATK:** ${rolledStats.atk} | **DEF:** ${rolledStats.def} | **SPD:** ${rolledStats.spd}`
       );
     }
 
-    if (sub === 'resetpoints') {
-      const target = resolveTargetPlayer(message, args[1]);
+    // 2. .admin givecoins <user|7-digit-id> <amount>
+    if (sub === 'givecoins') {
+      const target = await resolveTargetPlayer(message, args[1]);
       if (!target) {
-        return message.reply('❌ Gamitin: `.admin resetpoints <7-digit-id>`');
+        return message.reply('❌ Usage: `.admin givecoins <username|7-digit-id> <amount>`');
       }
 
-      updateUser(target.discordId, (u) => {
-        u.points = 0;
+      const amount = Math.floor(Number(args[2]));
+      if (!Number.isFinite(amount) || amount === 0) {
+        return message.reply('❌ Please enter a valid non-zero coin amount (e.g., `5000` or `-1000`).');
+      }
+
+      const updated = updateUser(target.discordId, (u) => {
+        u.coins = Math.max(0, Number(u.coins || 0) + amount);
         return u;
       });
 
-      const updatedUser = getUser(target.discordId);
-      const rank = getRankInfo(updatedUser.points);
-
+      const actionLabel = amount > 0 ? `Added **+${amount.toLocaleString()}**` : `Deducted **${amount.toLocaleString()}**`;
       return message.reply(
-        `🔄 Na-reset na sa **0** ang points ni **${target.displayName}** (\`User ID: ${updatedUser.userCode}\`). Current Rank: ${rank.icon} **${rank.name}**.`
+        `🪙 ${actionLabel} Dragon Coins for **${target.displayName}** (\`User ID: ${updated.userCode}\`). New Balance: **${updated.coins.toLocaleString()}**.`
       );
     }
 
-    if (sub === 'ban') {
-      const target = resolveTargetPlayer(message, args[1]);
+    // 3. .admin giveshards <user|7-digit-id> <amount>
+    if (sub === 'giveshards') {
+      const target = await resolveTargetPlayer(message, args[1]);
       if (!target) {
-        return message.reply('❌ Gamitin: `.admin ban <7-digit-id> <duration|perm> [reason]`');
+        return message.reply('❌ Usage: `.admin giveshards <username|7-digit-id> <amount>`');
+      }
+
+      const amount = Math.floor(Number(args[2]));
+      if (!Number.isFinite(amount) || amount === 0) {
+        return message.reply('❌ Please enter a valid non-zero shard amount (e.g., `250` or `-50`).');
+      }
+
+      const updated = updateUser(target.discordId, (u) => {
+        u.dust = Math.max(0, Number(u.dust || 0) + amount);
+        return u;
+      });
+
+      const actionLabel = amount > 0 ? `Added **+${amount.toLocaleString()}**` : `Deducted **${amount.toLocaleString()}**`;
+      return message.reply(
+        `💎 ${actionLabel} Shards for **${target.displayName}** (\`User ID: ${updated.userCode}\`). New Balance: **${updated.dust.toLocaleString()}**.`
+      );
+    }
+
+    // 4. .admin setpoints <user|7-digit-id> <amount>
+    if (sub === 'setpoints') {
+      const target = await resolveTargetPlayer(message, args[1]);
+      if (!target) {
+        return message.reply('❌ Usage: `.admin setpoints <username|7-digit-id> <amount>`');
+      }
+
+      const pointsVal = Math.floor(Number(args[2]));
+      if (!Number.isFinite(pointsVal) || pointsVal < 0) {
+        return message.reply('❌ Please enter a valid non-negative points value (e.g., `0`, `1200`, `7000`).');
+      }
+
+      const updated = updateUser(target.discordId, (u) => {
+        u.points = pointsVal;
+        return u;
+      });
+      const rank = getRankInfo(updated.points);
+
+      return message.reply(
+        `🏆 Set Rank Points to **${updated.points.toLocaleString()}** for **${target.displayName}** (\`User ID: ${updated.userCode}\`). Current Rank: ${rank.icon} **${rank.name}**.`
+      );
+    }
+
+    // 5. .admin resetpoints <user|7-digit-id>
+    if (sub === 'resetpoints') {
+      const target = await resolveTargetPlayer(message, args[1]);
+      if (!target) {
+        return message.reply('❌ Usage: `.admin resetpoints <username|7-digit-id>`');
+      }
+
+      const updated = updateUser(target.discordId, (u) => {
+        u.points = 0;
+        return u;
+      });
+      const rank = getRankInfo(updated.points);
+
+      return message.reply(
+        `🔄 Reset points to **0** for **${target.displayName}** (\`User ID: ${updated.userCode}\`). Current Rank: ${rank.icon} **${rank.name}**.`
+      );
+    }
+
+    // 6. .admin ban <user|7-digit-id> <duration|perm> [reason]
+    if (sub === 'ban') {
+      const target = await resolveTargetPlayer(message, args[1]);
+      if (!target) {
+        return message.reply('❌ Usage: `.admin ban <username|7-digit-id> <duration|perm> [reason]`');
       }
 
       const parsedDuration = parseDurationMs(args[2]);
       if (!parsedDuration) {
         return message.reply(
-          '❌ Invalid duration. Gumamit ng gaya ng `10m`, `2h`, `7d`, o `perm` / `permanent`.'
+          '❌ Invalid duration. Use formats like `10m`, `2h`, `7d`, or `perm` / `permanent`.'
         );
       }
 
@@ -246,14 +397,15 @@ module.exports = {
         : `**${parsedDuration.label}** (until <t:${Math.floor(expiresAt / 1000)}:f>)`;
 
       return message.reply(
-        `🔨 Na-ban sa **bot** si **${target.displayName}** (\`User ID: ${target.user.userCode}\`).\n• **Duration:** ${expiryText}\n• **Reason:** ${reason}`
+        `🔨 Banned **${target.displayName}** (\`User ID: ${target.user.userCode}\`) from using the **bot**.\n• **Duration:** ${expiryText}\n• **Reason:** ${reason}`
       );
     }
 
+    // 7. .admin unban <user|7-digit-id>
     if (sub === 'unban') {
-      const target = resolveTargetPlayer(message, args[1]);
+      const target = await resolveTargetPlayer(message, args[1]);
       if (!target) {
-        return message.reply('❌ Gamitin: `.admin unban <7-digit-id>`');
+        return message.reply('❌ Usage: `.admin unban <username|7-digit-id>`');
       }
 
       updateUser(target.discordId, (u) => {
@@ -262,24 +414,43 @@ module.exports = {
       });
 
       return message.reply(
-        `🔓 Natanggal na ang bot ban ni **${target.displayName}** (\`User ID: ${target.user.userCode}\`).`
+        `🔓 Removed the bot ban for **${target.displayName}** (\`User ID: ${target.user.userCode}\`).`
       );
     }
 
+    // 8. .admin disable [reason]
+    if (sub === 'disable') {
+      const reason = args.slice(1).join(' ').trim() || 'Bot is currently under maintenance. Please try again later.';
+      const state = setBotMaintenance(true, reason);
+
+      return message.reply(
+        `🔴 **BOT DISABLED (MAINTENANCE MODE)**\n• **Reason:** ${state.reason}\n• All regular users are temporarily blocked from using commands until \`.admin enable\` is run.`
+      );
+    }
+
+    // 9. .admin enable
+    if (sub === 'enable') {
+      setBotMaintenance(false);
+      return message.reply(
+        '🟢 **BOT ENABLED:** Maintenance mode is now **OFF**. All players can use the bot again!'
+      );
+    }
+
+    // 10. .admin wiped confirm
     if (sub === 'wiped') {
       const confirmToken = String(args[1] || '').toLowerCase();
       if (confirmToken !== 'confirm') {
         return message.reply(
-          '⚠️ **BABALA:** Buburahin nito ang **LAHAT** ng user records at data sa `players.json`.\nI-type ang `.admin wiped confirm` para ituloy.'
+          '⚠️ **WARNING:** This will permanently delete **ALL** user records and data from `players.json`.\nType `.admin wiped confirm` to proceed.'
         );
       }
 
       wipeAllUsersDB();
       return message.reply(
-        '🧹 **WIPED COMPLETE:** Nabura na ang lahat ng user data sa `players.json`.'
+        '🧹 **WIPE COMPLETE:** All user data in `players.json` has been deleted.'
       );
     }
 
-    return message.reply('❌ Hindi kilalang admin subcommand. I-type ang `.admin` para makita ang listahan.');
+    return message.reply('❌ Unknown admin subcommand. Type `.admin` to view the command list.');
   },
 };
