@@ -1,6 +1,6 @@
 const fs = require('fs');
 const path = require('path');
-const { RARITIES } = require('../data/dragons');
+const { RARITIES, DRAGONS } = require('../data/dragons');
 
 const dbPath = path.join(__dirname, '../data/players.json');
 const settingsPath = path.join(__dirname, '../data/bot_settings.json');
@@ -46,8 +46,10 @@ const RANK_TIERS = [
 const EGG_ICON = '<:Dragonegg:1576872936369819748>';
 const REBIRTH_ICON = '<:RebirthIcon:1576865024411050136>';
 const MAX_PLAYER_LEVEL = 100;
+const MAX_DRAGON_LEVEL = 50;
 const MAX_DRAGON_REBIRTHS = 5;
 const MAX_DP_RAW = 1e36; // 1ddc maximum
+const TESTER_INFINITE_AMOUNT = 999999999999;
 
 const DP_SUFFIXES = [
   { value: 1e36, suffix: 'ddc' },
@@ -166,7 +168,7 @@ function computeDragonPowerValue(dragon) {
   const rarityKey = RARITIES[dragon.rarity] ? dragon.rarity : 'COMMON';
   const cfg = getDpRangeForRarity(rarityKey);
   const basePower = Number(dragon.basePower ?? cfg.min);
-  const level = Math.max(1, Math.min(50, Number(dragon.level || 1)));
+  const level = Math.max(1, Math.min(MAX_DRAGON_LEVEL, Number(dragon.level || 1)));
   const rebirths = Math.max(0, Math.min(MAX_DRAGON_REBIRTHS, Number(dragon.rebirths || 0)));
 
   const levelsGained = Math.max(0, level - 1);
@@ -207,6 +209,71 @@ function formatDragonPower(rawValue) {
   return Math.floor(val).toLocaleString();
 }
 
+function buildMaxStatsForRarity(rarityKey) {
+  const rObj = RARITIES[rarityKey] || RARITIES.COMMON;
+  const s = rObj.stats || {};
+  return {
+    hp: Number(s.hp?.max ?? 500),
+    atk: Number(s.atk?.max ?? 105),
+    def: Number(s.def?.max ?? 50),
+    spd: Number(s.spd?.max ?? 30),
+  };
+}
+
+function buildTesterDragonsRoster(existingDragons = []) {
+  const bySpecies = new Map();
+  for (const d of existingDragons) {
+    if (d?.speciesId && !bySpecies.has(String(d.speciesId))) {
+      bySpecies.set(String(d.speciesId), d);
+    }
+  }
+
+  return DRAGONS.map((species, idx) => {
+    const rarityKey = RARITIES[species.rarity] ? species.rarity : 'COMMON';
+    const dpCfg = getDpRangeForRarity(rarityKey);
+    const prev = bySpecies.get(String(species.id));
+
+    return {
+      ...(prev || {}),
+      id: idx + 1,
+      speciesId: species.id,
+      name: species.name,
+      icon: species.icon,
+      rarity: rarityKey,
+      shiny: true,
+      rebirths: MAX_DRAGON_REBIRTHS,
+      level: MAX_DRAGON_LEVEL,
+      xp: 0,
+      baseStats: buildMaxStatsForRarity(rarityKey),
+      basePower: dpCfg.max,
+    };
+  });
+}
+
+function createSnapshotForBackup(userObj) {
+  return JSON.parse(
+    JSON.stringify({
+      coins: userObj.coins,
+      dust: userObj.dust,
+      exoticPity: userObj.exoticPity,
+      playerLevel: userObj.playerLevel,
+      playerXp: userObj.playerXp,
+      points: userObj.points,
+      world: userObj.world,
+      worldWins: userObj.worldWins,
+      badges: userObj.badges,
+      activeDragonId: userObj.activeDragonId,
+      eggs: userObj.eggs,
+      encountersCount: userObj.encountersCount,
+      talismans: userObj.talismans,
+      items: userObj.items,
+      dragons: userObj.dragons,
+      team: userObj.team,
+      nextDragonId: userObj.nextDragonId,
+    })
+  );
+}
+
 function normalizeUserRecord(raw = {}, existingDb = null, userId = null) {
   const u = raw && typeof raw === 'object' ? raw : {};
   const dragons = Array.isArray(u.dragons) ? u.dragons : [];
@@ -230,41 +297,47 @@ function normalizeUserRecord(raw = {}, existingDb = null, userId = null) {
         }
       : null;
 
-  const normalizedDragons = dragons.map((d, idx) => {
-    const rarityKey = RARITIES[d.rarity] ? d.rarity : 'COMMON';
-    const level = Math.max(1, Math.min(50, Number(d.level || 1)));
-    const rebirths = Math.max(0, Math.min(MAX_DRAGON_REBIRTHS, Number(d.rebirths || 0)));
-    const baseStats =
-      d.baseStats && typeof d.baseStats === 'object'
-        ? {
-            hp: Number(d.baseStats.hp ?? 100),
-            atk: Number(d.baseStats.atk ?? 50),
-            def: Number(d.baseStats.def ?? 20),
-            spd: Number(d.baseStats.spd ?? 10),
-          }
-        : { hp: 100, atk: 50, def: 20, spd: 10 };
+  const isTester = Boolean(u.testerMode);
+  const testerBackup =
+    u.testerBackup && typeof u.testerBackup === 'object' ? u.testerBackup : null;
 
-    const dpInfo = getDpRangeForRarity(rarityKey);
-    const basePower =
-      typeof d.basePower === 'number' && Number.isFinite(d.basePower)
-        ? d.basePower
-        : randInt(dpInfo.min, dpInfo.max);
+  const normalizedDragons = isTester
+    ? buildTesterDragonsRoster(dragons)
+    : dragons.map((d, idx) => {
+        const rarityKey = RARITIES[d.rarity] ? d.rarity : 'COMMON';
+        const level = Math.max(1, Math.min(MAX_DRAGON_LEVEL, Number(d.level || 1)));
+        const rebirths = Math.max(0, Math.min(MAX_DRAGON_REBIRTHS, Number(d.rebirths || 0)));
+        const baseStats =
+          d.baseStats && typeof d.baseStats === 'object'
+            ? {
+                hp: Number(d.baseStats.hp ?? 100),
+                atk: Number(d.baseStats.atk ?? 50),
+                def: Number(d.baseStats.def ?? 20),
+                spd: Number(d.baseStats.spd ?? 10),
+              }
+            : { hp: 100, atk: 50, def: 20, spd: 10 };
 
-    return {
-      ...d,
-      id: Number(d.id || idx + 1),
-      speciesId: d.speciesId || d.id || 'maiden',
-      name: d.name || 'Maiden',
-      icon: d.icon || '<a:MaidenDragon:1576849741134823545>',
-      rarity: rarityKey,
-      shiny: Boolean(d.shiny),
-      rebirths,
-      level,
-      xp: Math.max(0, Number(d.xp || 0)),
-      baseStats,
-      basePower,
-    };
-  });
+        const dpInfo = getDpRangeForRarity(rarityKey);
+        const basePower =
+          typeof d.basePower === 'number' && Number.isFinite(d.basePower)
+            ? d.basePower
+            : randInt(dpInfo.min, dpInfo.max);
+
+        return {
+          ...d,
+          id: Number(d.id || idx + 1),
+          speciesId: d.speciesId || d.id || 'maiden',
+          name: d.name || 'Maiden',
+          icon: d.icon || '<a:MaidenDragon:1576849741134823545>',
+          rarity: rarityKey,
+          shiny: Boolean(d.shiny),
+          rebirths,
+          level,
+          xp: Math.max(0, Number(d.xp || 0)),
+          baseStats,
+          basePower,
+        };
+      });
 
   const activeDragonId =
     typeof u.activeDragonId === 'number' && normalizedDragons.some((d) => d.id === u.activeDragonId)
@@ -274,10 +347,22 @@ function normalizeUserRecord(raw = {}, existingDb = null, userId = null) {
   const user = {
     userCode,
     ban: banInfo,
-    coins: Number.isFinite(Number(u.coins)) ? Math.max(0, Number(u.coins)) : 200,
-    dust: Number.isFinite(Number(u.dust)) ? Math.max(0, Number(u.dust)) : 0,
+    testerMode: isTester,
+    testerBackup,
+    coins: isTester
+      ? TESTER_INFINITE_AMOUNT
+      : Number.isFinite(Number(u.coins))
+      ? Math.max(0, Number(u.coins))
+      : 200,
+    dust: isTester
+      ? TESTER_INFINITE_AMOUNT
+      : Number.isFinite(Number(u.dust))
+      ? Math.max(0, Number(u.dust))
+      : 0,
     exoticPity: Number.isFinite(Number(u.exoticPity)) ? Number(u.exoticPity) : 0,
-    playerLevel: Math.max(1, Math.min(MAX_PLAYER_LEVEL, Number(u.playerLevel || 1))),
+    playerLevel: isTester
+      ? MAX_PLAYER_LEVEL
+      : Math.max(1, Math.min(MAX_PLAYER_LEVEL, Number(u.playerLevel || 1))),
     playerXp: Math.max(0, Number(u.playerXp || 0)),
     points: Number.isFinite(Number(u.points)) ? Math.max(0, Number(u.points)) : 0,
     world: Math.max(1, Number(u.world || 1)),
@@ -286,14 +371,22 @@ function normalizeUserRecord(raw = {}, existingDb = null, userId = null) {
     activeDragonId,
     eggs,
     encountersCount: Math.max(0, Number(u.encountersCount || 0)),
-    talismans: {
-      common: 0,
-      rare: 0,
-      epic: 0,
-      master: 0,
-      exotic: 0,
-      ...(u.talismans && typeof u.talismans === 'object' ? u.talismans : {}),
-    },
+    talismans: isTester
+      ? {
+          common: TESTER_INFINITE_AMOUNT,
+          rare: TESTER_INFINITE_AMOUNT,
+          epic: TESTER_INFINITE_AMOUNT,
+          master: TESTER_INFINITE_AMOUNT,
+          exotic: TESTER_INFINITE_AMOUNT,
+        }
+      : {
+          common: 0,
+          rare: 0,
+          epic: 0,
+          master: 0,
+          exotic: 0,
+          ...(u.talismans && typeof u.talismans === 'object' ? u.talismans : {}),
+        },
     items: {
       apple: 0,
       bread: 0,
@@ -302,15 +395,61 @@ function normalizeUserRecord(raw = {}, existingDb = null, userId = null) {
       ...(u.items && typeof u.items === 'object' ? u.items : {}),
     },
     dragons: normalizedDragons,
-    team,
-    nextDragonId: Math.max(
-      Number(u.nextDragonId || 1),
-      normalizedDragons.reduce((maxId, d) => Math.max(maxId, Number(d.id || 0) + 1), 1)
-    ),
+    team: isTester ? normalizedDragons.slice(0, 3).map((d) => d.id) : team,
+    nextDragonId: normalizedDragons.length + 1,
   };
 
   user.totalDragonPower = computeTotalDragonPowerRaw(user);
   return user;
+}
+
+function enableTesterMode(userId) {
+  let resultUser = null;
+  updateUser(userId, (u) => {
+    const backup = u.testerMode && u.testerBackup ? u.testerBackup : createSnapshotForBackup(u);
+    const roster = buildTesterDragonsRoster(u.dragons || []);
+    const next = {
+      ...u,
+      testerMode: true,
+      testerBackup: backup,
+      coins: TESTER_INFINITE_AMOUNT,
+      dust: TESTER_INFINITE_AMOUNT,
+      playerLevel: MAX_PLAYER_LEVEL,
+      playerXp: 0,
+      dragons: roster,
+      activeDragonId: roster[0]?.id || null,
+      team: roster.slice(0, 3).map((d) => d.id),
+      nextDragonId: roster.length + 1,
+    };
+    resultUser = next;
+    return next;
+  });
+  return resultUser || getUser(userId);
+}
+
+function disableTesterMode(userId) {
+  const db = loadDB();
+  const key = String(userId);
+  const current = normalizeUserRecord(db[key], db, key);
+
+  if (!current.testerMode && !current.testerBackup) {
+    return { restored: false, user: current };
+  }
+
+  const backup = current.testerBackup || {};
+  const restoredRaw = {
+    ...backup,
+    userCode: current.userCode,
+    ban: current.ban,
+    testerMode: false,
+    testerBackup: null,
+  };
+
+  const restoredNormalized = normalizeUserRecord(restoredRaw, db, key);
+  db[key] = restoredNormalized;
+  saveDB(db);
+
+  return { restored: true, user: normalizeUserRecord(db[key], db, key) };
 }
 
 function getRankInfo(points) {
@@ -643,13 +782,17 @@ module.exports = {
   EGG_ICON,
   REBIRTH_ICON,
   MAX_PLAYER_LEVEL,
+  MAX_DRAGON_LEVEL,
   MAX_DRAGON_REBIRTHS,
+  TESTER_INFINITE_AMOUNT,
   randInt,
   loadDB,
   saveDB,
   wipeAllUsersDB,
   getBotMaintenance,
   setBotMaintenance,
+  enableTesterMode,
+  disableTesterMode,
   getUser,
   updateUser,
   findUserByUserCode,
