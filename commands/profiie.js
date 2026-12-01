@@ -52,16 +52,14 @@ module.exports = {
         : '—';
 
     const rebirthCount = Math.max(0, Math.min(5, Number(activeDragon?.rebirths || 0)));
-    const rebirthStars = rebirthCount > 0 ? `\n${REBIRTH_ICON.repeat(rebirthCount)}` : '';
+    const rebirthStars = rebirthCount > 0 ? ` ${REBIRTH_ICON.repeat(rebirthCount)}` : '';
 
-    const leftStatsValue = `${rankInfo.icon}`;
-    const rightStatsValue = activeDragon
-      ? `${activeDragon.icon}\n**Lvl.${activeDragon.level || 1}**${rebirthStars}`
-      : `None\nUse \`.dh\` to catch`;
+    const dragonSubline = activeDragon
+      ? `**${activeDragon.name}** • **Lvl.${activeDragon.level || 1}**${rebirthStars}`
+      : 'No Active Dragon';
 
     const embed = new EmbedBuilder()
       .setColor(0x2b2d31)
-      .setDescription('**USER DISCORD PROFILE**')
       .setThumbnail(targetUser.displayAvatarURL({ size: 512 }))
       .addFields(
         {
@@ -82,18 +80,8 @@ module.exports = {
         },
         {
           name: '\u200b',
-          value: '=================**STATS**=================',
+          value: `${rankInfo.icon} - **${rankInfo.name}**\n\n${dragonSubline}`,
           inline: false,
-        },
-        {
-          name: `${rankInfo.name.toUpperCase()}`,
-          value: leftStatsValue,
-          inline: true,
-        },
-        {
-          name: activeDragon ? `${activeDragon.name.toUpperCase()}` : 'NO ACTIVE DRAGON',
-          value: rightStatsValue,
-          inline: true,
         }
       );
 
