@@ -1,9 +1,22 @@
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } = require('discord.js');
-const { getUser, updateUser } = require('../utils/database');
-const { RARITIES, getScaledStats, getXpRequiredForLevel } = require('../data/dragons');
+const { getUser, updateUser, REBIRTH_ICON } = require('../utils/database');
+const {
+  RARITIES,
+  getScaledStats,
+  getDragonTpsPercentage,
+  getXpRequiredForLevel,
+} = require('../data/dragons');
 const { FOODS, CURRENCY_ICONS } = require('../data/item');
 
 const MAX_LEVEL = 50;
+
+function getDragonEmojiUrl(dragon) {
+  if (!dragon || typeof dragon !== 'object') return null;
+  if (typeof dragon.imageUrl === 'string' && dragon.imageUrl.trim()) return dragon.imageUrl.trim();
+  if (typeof dragon.image === 'string' && dragon.image.trim()) return dragon.image.trim();
+  const match = String(dragon.icon || '').match(/^<(a)?:\w+:(\d+)>$/);
+  return match ? `https://cdn.discordapp.com/emojis/${match[2]}.${match[1] ? 'gif' : 'png'}?size=512` : null;
+}
 
 function applyXpToDragon(dragon, xpAmount) {
   let currentLevel = dragon.level || 1;
@@ -33,40 +46,49 @@ function buildProfileEmbed(dragon) {
   const rarityInfo = RARITIES[dragon.rarity] || RARITIES.COMMON;
   const neededXp = getXpRequiredForLevel(dragon.level || 1);
   const shinyIcon = dragon.shiny ? ` ${CURRENCY_ICONS.shiny}` : '';
-  const rebirthIcon =
-    dragon.rebirths && dragon.rebirths > 0
-      ? `${CURRENCY_ICONS.rebirthStar.repeat(Math.min(dragon.rebirths, 5))}`
-      : `${CURRENCY_ICONS.rebirthStar} 0`;
+  const rebirthCount = Math.max(0, Math.min(5, Number(dragon.rebirths || 0)));
+  const rebirthLine = rebirthCount > 0 ? `\n${REBIRTH_ICON.repeat(rebirthCount)}` : '';
 
-  return new EmbedBuilder()
+  const embed = new EmbedBuilder()
     .setColor(rarityInfo.color)
     .setDescription(
       `**Name:** ${dragon.name}${shinyIcon}\n` +
         `**Tier:** ${rarityInfo.icon}\n` +
         `**Xp:** ${(dragon.xp || 0).toLocaleString()}/${neededXp.toLocaleString()}\n` +
-        `**Level:** ${dragon.level || 1}/${MAX_LEVEL}\n` +
-        `${rebirthIcon}\n\n` +
-        `# ${dragon.icon}\n\n` +
+        `**Level:** ${dragon.level || 1}/${MAX_LEVEL}` +
+        `${rebirthLine}\n\n` +
         `**ID:** ${dragon.id}\n` +
         `**First Caught:** ${dragon.caughtAt || 'Unknown'}`
     );
+
+  const imageUrl = getDragonEmojiUrl(dragon);
+  if (imageUrl) embed.setImage(imageUrl);
+
+  return embed;
 }
 
 function buildStatsEmbed(dragon) {
   const rarityInfo = RARITIES[dragon.rarity] || RARITIES.COMMON;
   const scaled = getScaledStats(dragon);
+  const tpsPct = getDragonTpsPercentage(dragon);
   const shinyIcon = dragon.shiny ? ` ${CURRENCY_ICONS.shiny}` : '';
 
-  return new EmbedBuilder()
+  const embed = new EmbedBuilder()
     .setColor(rarityInfo.color)
     .setDescription(
       `**Name:** ${dragon.name}${shinyIcon}\n` +
         `**Tier:** ${rarityInfo.icon}\n\n` +
+        `**HP:** ${scaled.hp}\n` +
         `**ATK:** ${scaled.atk}\n` +
         `**DEF:** ${scaled.def}\n` +
-        `**SPD:** ${scaled.spd}\n\n` +
-        `# ${dragon.icon}`
+        `**SPD:** ${scaled.spd}\n` +
+        `**TPS:** ${tpsPct}%`
     );
+
+  const imageUrl = getDragonEmojiUrl(dragon);
+  if (imageUrl) embed.setImage(imageUrl);
+
+  return embed;
 }
 
 function buildActionRow() {
