@@ -1,4 +1,3 @@
-
 const RARITIES = {
   COMMON: {
     key: 'COMMON',
@@ -171,16 +170,38 @@ function rollDragonStats(rarityKey, luckMultiplier = 1, forceMax = false) {
 }
 
 function getScaledStats(dragonInstance) {
-  const level = Math.max(1, Math.min(50, dragonInstance.level || 1));
-  const base = dragonInstance.baseStats || { hp: 100, atk: 50, def: 20, spd: 10 };
+  const level = Math.max(1, Math.min(50, Number(dragonInstance?.level || 1)));
+  const rebirths = Math.max(0, Math.min(5, Number(dragonInstance?.rebirths || 0)));
+  const base = dragonInstance?.baseStats || { hp: 100, atk: 50, def: 20, spd: 10 };
+
   const growthMultiplier = 1 + (level - 1) * 0.05; // +5% per level on HP, ATK, DEF
+  const rebirthMultiplier = 1 + rebirths * 0.30; // +30% additional stats per rebirth
 
   return {
-    hp: Math.round(base.hp * growthMultiplier),
-    atk: Math.round(base.atk * growthMultiplier),
-    def: Math.round(base.def * growthMultiplier),
-    spd: base.spd, // SPD stays untouched
+    hp: Math.round(Number(base.hp || 100) * growthMultiplier * rebirthMultiplier),
+    atk: Math.round(Number(base.atk || 50) * growthMultiplier * rebirthMultiplier),
+    def: Math.round(Number(base.def || 20) * growthMultiplier * rebirthMultiplier),
+    spd: Math.round(Number(base.spd || 10) * rebirthMultiplier),
   };
+}
+
+function getDragonTpsPercentage(dragonInstance) {
+  const rarityObj = RARITIES[dragonInstance?.rarity] || RARITIES.COMMON;
+  const maxRanges = rarityObj.stats;
+  const base = dragonInstance?.baseStats || {
+    hp: maxRanges.hp.min,
+    atk: maxRanges.atk.min,
+    def: maxRanges.def.min,
+    spd: maxRanges.spd.min,
+  };
+
+  const hpPct = Math.min(1, Math.max(0, Number(base.hp || 0) / maxRanges.hp.max));
+  const atkPct = Math.min(1, Math.max(0, Number(base.atk || 0) / maxRanges.atk.max));
+  const defPct = Math.min(1, Math.max(0, Number(base.def || 0) / maxRanges.def.max));
+  const spdPct = Math.min(1, Math.max(0, Number(base.spd || 0) / maxRanges.spd.max));
+
+  const avgPct = ((hpPct + atkPct + defPct + spdPct) / 4) * 100;
+  return Number(avgPct.toFixed(1));
 }
 
 function getXpRequiredForLevel(level) {
@@ -194,5 +215,6 @@ module.exports = {
   rollDragonEncounter,
   rollDragonStats,
   getScaledStats,
+  getDragonTpsPercentage,
   getXpRequiredForLevel,
 };
