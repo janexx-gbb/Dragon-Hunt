@@ -1,8 +1,44 @@
+const fs = require('fs');
+const path = require('path');
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } = require('discord.js');
 const { CURRENCY_ICONS } = require('../data/item');
 const { TALISMANS } = require('../data/talismans');
 
+const LISTED_COMMANDS = new Set([
+  'dragonhunt', 'dh', 'hunt', 'pickup', 'collection', 'dragons', 'box', 'zoo',
+  'dragon', 'dinfo', 'equip', 'ed', 'dragonrelease', 'dr', 'eggs', 'hatch',
+  'balance', 'bal', 'shop', 'buy', 'inventory', 'inv', 'use', 'trade',
+  'team', 'journey', 'battle', 'profile', 'rank', 'lb', 'about', 'guide', 'ping',
+  'event', 'evq', 'channelcmd', 'cmdctrl', 'guildcmd', 'help', 'commands', 'cmds',
+]);
+
+function getAutoDetectedCommands() {
+  const commandsDir = path.join(__dirname);
+  if (!fs.existsSync(commandsDir)) return [];
+
+  const detected = [];
+  for (const file of fs.readdirSync(commandsDir)) {
+    if (!file.endsWith('.js') || file === 'help.js') continue;
+    try {
+      const cmd = require(path.join(commandsDir, file));
+      const cmdName = String(cmd?.name || '').toLowerCase();
+      if (cmdName && !LISTED_COMMANDS.has(cmdName)) {
+        detected.push(cmdName);
+      }
+    } catch {
+      // Ignore broken or helper files
+    }
+  }
+  return detected;
+}
+
 function buildHelpEmbeds() {
+  const newCommands = getAutoDetectedCommands();
+  const newSection =
+    newCommands.length > 0
+      ? `\n\n**More Commands**\n${newCommands.map((c) => `\`${c}\``).join(' ')}`
+      : '';
+
   const overview = new EmbedBuilder()
     .setColor(0x9b59b6)
     .setTitle('Dragon Hunt — Commands')
@@ -13,8 +49,9 @@ function buildHelpEmbeds() {
         `\`balance\` \`shop\` \`buy\` \`inventory\` \`use\` \`trade\`\n\n` +
         `**Battles, Realms & Profile**\n` +
         `\`team\` \`journey\` \`battle\` \`profile\` \`rank\` \`about\` \`ping\`\n\n` +
-        `**Event**\n` +
-        `\`event\` \`evq\``
+        `**Event & Server**\n` +
+        `\`event\` \`evq\` \`channelcmd\`` +
+        newSection
     )
     .setFooter({ text: 'Prefix: . • Browse categories below' });
 
@@ -46,8 +83,8 @@ function buildHelpEmbeds() {
     .setDescription(
       `**Squad, Combat & Ranks**\n` +
         `\`team\` \`journey\` \`battle [@user]\` \`rank\` \`lb\`\n\n` +
-        `**Profile, Event & Info**\n` +
-        `\`profile [@user]\` \`event\` \`evq\` \`about\` \`guide\` \`ping\``
+        `**Profile, Event, Server & Info**\n` +
+        `\`profile [@user]\` \`event\` \`evq\` \`channelcmd\` \`about\` \`guide\` \`ping\``
     )
     .setFooter({ text: 'Active Squad: Up to 3 Dragons' });
 
