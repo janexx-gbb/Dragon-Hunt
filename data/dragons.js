@@ -4,6 +4,7 @@ const RARITIES = {
     name: 'Common',
     icon: '<a:Common:1576899070008623175>',
     color: 0x95a5a6,
+    baseShinyChancePct: 0.21,
     stats: {
       hp: { min: 100, max: 500 },
       atk: { min: 52, max: 105 },
@@ -16,6 +17,7 @@ const RARITIES = {
     name: 'Rare',
     icon: '<a:Rare:1576899036861042748>',
     color: 0x3498db,
+    baseShinyChancePct: 0.16,
     stats: {
       hp: { min: 250, max: 750 },
       atk: { min: 65, max: 145 },
@@ -28,6 +30,7 @@ const RARITIES = {
     name: 'Epic',
     icon: '<a:Epic:1576898994951421992>',
     color: 0x9b59b6,
+    baseShinyChancePct: 0.14,
     stats: {
       hp: { min: 400, max: 1000 },
       atk: { min: 75, max: 185 },
@@ -40,6 +43,7 @@ const RARITIES = {
     name: 'Legendary',
     icon: '<a:Legendary:1576898691787137144>',
     color: 0xf1c40f,
+    baseShinyChancePct: 0.7,
     stats: {
       hp: { min: 550, max: 1250 },
       atk: { min: 85, max: 205 },
@@ -52,6 +56,7 @@ const RARITIES = {
     name: 'Mythic',
     icon: '<a:Mythical:1576898627459354697>',
     color: 0xe91e63,
+    baseShinyChancePct: 0.2,
     stats: {
       hp: { min: 650, max: 1500 },
       atk: { min: 105, max: 270 },
@@ -59,9 +64,41 @@ const RARITIES = {
       spd: { min: 1, max: 30 },
     },
   },
+  GOD: {
+    key: 'GOD',
+    name: 'GOD',
+    icon: '<a:Godrarity:1577456275380375723>',
+    color: 0xffd700,
+    baseShinyChancePct: 0.096,
+    // 2x Mythic base stats
+    stats: {
+      hp: { min: 1300, max: 3000 },
+      atk: { min: 210, max: 540 },
+      def: { min: 60, max: 92 },
+      spd: { min: 2, max: 60 },
+    },
+  },
+  EVENT: {
+    key: 'EVENT',
+    name: 'Event',
+    icon: '<a:Eventrarity:1577456280539373759>',
+    color: 0x00e5ff,
+    baseShinyChancePct: 0.25,
+    stats: {
+      hp: { min: 600, max: 1450 },
+      atk: { min: 100, max: 250 },
+      def: { min: 28, max: 45 },
+      spd: { min: 1, max: 40 },
+    },
+  },
 };
 
+const SHINY_ICON = '✨';
+const LUNAR_ICON = '<a:Lunaricon:1577478678466535484>';
+const BETA_ICON = '<a:Beta:1577345546702815293>';
+
 const DRAGONS = [
+  // Existing Dragons
   {
     id: 'maiden',
     name: 'Maiden',
@@ -125,48 +162,246 @@ const DRAGONS = [
     rarity: 'MYTHIC',
     spawnChance: 1.5,
   },
+
+  // Common (25% spawn weight)
+  {
+    id: 'damuraka',
+    name: 'Damuraka',
+    icon: '<a:Damuraka:1577268183465861151>',
+    rarity: 'COMMON',
+    spawnChance: 25,
+  },
+  {
+    id: 'mothraa',
+    name: 'Mothraa',
+    icon: '<a:Mothraa:1577456649004650648>',
+    rarity: 'COMMON',
+    spawnChance: 25,
+  },
+  {
+    id: 'mazen',
+    name: 'Mazen',
+    icon: '<a:Mazen:1577458012241535107>',
+    rarity: 'COMMON',
+    spawnChance: 25,
+  },
+
+  // Rare (18% spawn weight)
+  {
+    id: 'dwraith',
+    name: 'Dwraith',
+    icon: '<a:Dwraith:1577456382528200724>',
+    rarity: 'RARE',
+    spawnChance: 18,
+  },
+  {
+    id: 'bardua',
+    name: 'Bardua',
+    icon: '<a:Baruda:1577457537047990313>',
+    rarity: 'RARE',
+    spawnChance: 18,
+  },
+
+  // Epic (8% spawn weight)
+  {
+    id: 'kizler',
+    name: 'Kizler',
+    icon: '<a:Kizler:1577457196050939986>',
+    rarity: 'EPIC',
+    spawnChance: 8,
+  },
+  {
+    id: 'ancestor',
+    name: 'Ancestor',
+    icon: '<a:Ancestor:1577267740325187584>',
+    rarity: 'EPIC',
+    spawnChance: 8,
+  },
+  {
+    id: 'psydeon',
+    name: 'Psydeon',
+    icon: '<a:Psydeon:1577268114008309790>',
+    rarity: 'EPIC',
+    spawnChance: 8,
+  },
+
+  // Legendary (1% spawn weight)
+  {
+    id: 'galaxian',
+    name: 'Galaxian',
+    icon: '<a:Galaxian:1577267821178785823>',
+    rarity: 'LEGENDARY',
+    spawnChance: 1,
+  },
+  {
+    id: 'althena',
+    name: 'Althena',
+    icon: '<a:Althena:1577456905377546361>',
+    rarity: 'LEGENDARY',
+    spawnChance: 1,
+  },
+  {
+    id: 'ruler_of_spade',
+    name: 'Ruler Of Spade',
+    icon: '<a:1stpathofspade:1577268539696619623>',
+    rarity: 'LEGENDARY',
+    spawnChance: 1,
+  },
+  {
+    id: 'ruler_of_planets',
+    name: 'Ruler Of Planets',
+    icon: '<a:2ndpathofplanets:1577456435879485561>',
+    rarity: 'LEGENDARY',
+    spawnChance: 1,
+  },
+  {
+    id: 'ruler_of_universe_3rd',
+    name: 'Ruler Of Universe',
+    icon: '<a:3rdpathofUniverse:1577457269552185414>',
+    rarity: 'LEGENDARY',
+    spawnChance: 1,
+  },
+  {
+    id: 'ruler_of_sea',
+    name: 'Ruler Of Sea',
+    icon: '<a:4thpathofsea:1577459975951753226>',
+    rarity: 'LEGENDARY',
+    spawnChance: 1,
+  },
+  {
+    id: 'ruler_of_luck',
+    name: 'Ruler Of Luck',
+    icon: '<a:6thpathofclover:1577268244975194253>',
+    rarity: 'LEGENDARY',
+    spawnChance: 1,
+  },
+  {
+    id: 'ruler_of_universe_7th',
+    name: 'Ruler Of Universe',
+    icon: '<a:7thpathofuniverse:1577268321739476993>',
+    rarity: 'LEGENDARY',
+    spawnChance: 1,
+  },
+
+  // Mythic (0.35% spawn weight)
+  {
+    id: 'creator_of_dragons',
+    name: 'Creator Of Dragons',
+    icon: '<a:Creatorofdragons:1577456581237407885>',
+    rarity: 'MYTHIC',
+    spawnChance: 0.35,
+  },
+
+  // GOD (0.5% spawn weight each; 2x Mythic base stats)
+  {
+    id: 'god_of_universe',
+    name: 'God Of Universe',
+    icon: '<a:GodOfUniverse:1577267872605151272>',
+    rarity: 'GOD',
+    spawnChance: 0.5,
+  },
+  {
+    id: 'god_of_infinite',
+    name: 'God Of Infinite',
+    icon: '<a:GodOfInfinite:1577267940569645156>',
+    rarity: 'GOD',
+    spawnChance: 0.5,
+  },
+  {
+    id: 'god_of_time',
+    name: 'God Of Time',
+    icon: '<a:GodOfTime:1577267998526541886>',
+    rarity: 'GOD',
+    spawnChance: 0.5,
+  },
+
+  // Event Dragon (10% spawn chance during event)
+  {
+    id: 'klauss_baruda',
+    name: 'Klauss Baruda',
+    icon: '<a:KlaussBaruda:1577457663686480044>',
+    rarity: 'EVENT',
+    spawnChance: 10,
+    eventOnly: true,
+  },
+
+  // Beta Tester Exclusive Dragon (Only via Beta Tester / Owner givedragon)
+  {
+    id: 'beta_dragon',
+    name: 'Beta Dragon',
+    icon: '<a:Betatesters:1577456524131832029>',
+    rarity: 'EVENT',
+    spawnChance: 0,
+    betaOnly: true,
+    guaranteedShiny: true,
+    hasBetaBadge: true,
+  },
 ];
 
-function rollDragonEncounter() {
-  const totalWeight = DRAGONS.reduce((sum, d) => sum + d.spawnChance, 0);
+function getSpawnPool(includeEvent = false) {
+  return DRAGONS.filter((d) => {
+    if (d.betaOnly) return false;
+    if (d.eventOnly && !includeEvent) return false;
+    return Number(d.spawnChance || 0) > 0;
+  });
+}
+
+function rollDragonEncounter(includeEvent = false) {
+  const pool = getSpawnPool(includeEvent);
+  const totalWeight = pool.reduce((sum, d) => sum + Number(d.spawnChance || 0), 0);
   let roll = Math.random() * totalWeight;
 
-  for (const dragon of DRAGONS) {
-    if (roll < dragon.spawnChance) {
+  for (const dragon of pool) {
+    if (roll < Number(dragon.spawnChance || 0)) {
       const rarityData = RARITIES[dragon.rarity];
       return { ...dragon, rarityData };
     }
-    roll -= dragon.spawnChance;
+    roll -= Number(dragon.spawnChance || 0);
   }
 
-  const fallback = DRAGONS[0];
+  const fallback = pool[0] || DRAGONS[0];
   return { ...fallback, rarityData: RARITIES[fallback.rarity] };
 }
 
-function rollDragonStats(rarityKey, luckMultiplier = 1, forceMax = false) {
-  const rarityObj = RARITIES[rarityKey] || RARITIES.COMMON;
+function rollShinyChance(rarityKey, braceletBoostPct = 0) {
+  const rObj = RARITIES[String(rarityKey || 'COMMON').toUpperCase()] || RARITIES.COMMON;
+  const basePct = Number(rObj.baseShinyChancePct ?? 0.21);
+  const boostMult = 1 + Math.max(0, Number(braceletBoostPct || 0)) / 100;
+  const finalPct = Math.min(100, basePct * boostMult);
+  return Math.random() * 100 < finalPct;
+}
+
+function rollLunarMutation(hasLunarBracelet = false) {
+  if (!hasLunarBracelet) return false;
+  return Math.random() * 100 < 20; // 20% Lunar Mutation chance with Lunar Bracelet
+}
+
+function rollDragonStats(rarityKey, luckMultiplier = 1, forceMax = false, maxStatsChancePct = 0, isLunar = false) {
+  const upperKey = String(rarityKey || 'COMMON').toUpperCase();
+  const rarityObj = RARITIES[upperKey] || RARITIES.COMMON;
   const ranges = rarityObj.stats;
 
-  // Bias toward higher end based on talisman luck multiplier (1x to 25x),
-  // while preventing instant max roll unless forceMax (Exotic 100 pity) is true.
+  const shouldForceMax =
+    Boolean(forceMax) || (Number(maxStatsChancePct || 0) > 0 && Math.random() * 100 < Number(maxStatsChancePct));
+
   const biasPower = Math.max(0.25, 1 / Math.log2(luckMultiplier + 2));
 
   function rollStat({ min, max }) {
-    if (forceMax) return max;
+    if (shouldForceMax) return max;
     if (max <= min) return min;
     const skewed = Math.pow(Math.random(), biasPower);
     const val = Math.floor(min + skewed * (max - min));
     return Math.min(val, max - 1);
   }
 
-  const baseStats = {
-    hp: rollStat(ranges.hp),
-    atk: rollStat(ranges.atk),
-    def: rollStat(ranges.def),
-    spd: rollStat(ranges.spd),
-  };
+  const lunarMult = isLunar ? 1.15 : 1; // +15% all base stats based on rarity
 
-  return baseStats;
+  return {
+    hp: Math.round(rollStat(ranges.hp) * lunarMult),
+    atk: Math.round(rollStat(ranges.atk) * lunarMult),
+    def: Math.round(rollStat(ranges.def) * lunarMult),
+    spd: Math.round(rollStat(ranges.spd) * lunarMult),
+  };
 }
 
 function getScaledStats(dragonInstance) {
@@ -174,8 +409,8 @@ function getScaledStats(dragonInstance) {
   const rebirths = Math.max(0, Math.min(5, Number(dragonInstance?.rebirths || 0)));
   const base = dragonInstance?.baseStats || { hp: 100, atk: 50, def: 20, spd: 10 };
 
-  const growthMultiplier = 1 + (level - 1) * 0.05; // +5% per level on HP, ATK, DEF
-  const rebirthMultiplier = 1 + rebirths * 0.30; // +30% additional stats per rebirth
+  const growthMultiplier = 1 + (level - 1) * 0.05;
+  const rebirthMultiplier = 1 + rebirths * 0.30;
 
   return {
     hp: Math.round(Number(base.hp || 100) * growthMultiplier * rebirthMultiplier),
@@ -205,16 +440,40 @@ function getDragonTpsPercentage(dragonInstance) {
 }
 
 function getXpRequiredForLevel(level) {
-  // Level 1 -> 1,000 XP; Level 2 -> 1,500 XP; Level 3 -> 2,000 XP (+500 per level)
   return 1000 + (Math.max(1, level) - 1) * 500;
+}
+
+function formatDragonDisplayName(dragon) {
+  if (!dragon || typeof dragon !== 'object') return 'Unknown Dragon';
+  const parts = [dragon.name];
+  if (dragon.betaBadge || dragon.speciesId === 'beta_dragon') {
+    parts.push('(BETA)');
+  }
+  if (dragon.shiny) {
+    parts.push(SHINY_ICON);
+  }
+  if (dragon.lunar) {
+    parts.push(LUNAR_ICON);
+  }
+  if (dragon.betaBadge || dragon.speciesId === 'beta_dragon') {
+    parts.push(BETA_ICON);
+  }
+  return parts.join(' ');
 }
 
 module.exports = {
   RARITIES,
   DRAGONS,
+  SHINY_ICON,
+  LUNAR_ICON,
+  BETA_ICON,
+  getSpawnPool,
   rollDragonEncounter,
+  rollShinyChance,
+  rollLunarMutation,
   rollDragonStats,
   getScaledStats,
   getDragonTpsPercentage,
   getXpRequiredForLevel,
+  formatDragonDisplayName,
 };
