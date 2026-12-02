@@ -1,15 +1,21 @@
 const fs = require('fs');
 const path = require('path');
-const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } = require('discord.js');
+const {
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  EmbedBuilder,
+} = require('discord.js');
 const { CURRENCY_ICONS } = require('../data/item');
 const { TALISMANS } = require('../data/talismans');
 
 const LISTED_COMMANDS = new Set([
   'dragonhunt', 'dh', 'hunt', 'pickup', 'collection', 'dragons', 'box', 'zoo',
-  'dragon', 'dinfo', 'equip', 'ed', 'dragonrelease', 'dr', 'eggs', 'hatch',
-  'balance', 'bal', 'shop', 'buy', 'inventory', 'inv', 'use', 'trade',
-  'team', 'journey', 'battle', 'profile', 'rank', 'lb', 'about', 'guide', 'ping',
-  'event', 'evq', 'channelcmd', 'cmdctrl', 'guildcmd', 'help', 'commands', 'cmds',
+  'dragon', 'dinfo', 'equip', 'ed', 'dragonrelease', 'dr', 'eggs', 'egg', 'hatch',
+  'rebirth', 'balance', 'bal', 'shop', 'buy', 'inventory', 'inv', 'use', 'trade',
+  'eventshop', 'team', 'journey', 'battle', 'profile', 'rank', 'myrank',
+  'leaderboard', 'lb', 'about', 'guide', 'ping', 'event', 'evq',
+  'channelcmd', 'cmdctrl', 'guildcmd', 'admin', 'help', 'commands', 'cmds',
 ]);
 
 function getAutoDetectedCommands() {
@@ -26,17 +32,17 @@ function getAutoDetectedCommands() {
         detected.push(cmdName);
       }
     } catch {
-      // Ignore broken or helper files
+      // Skip invalid command files
     }
   }
   return detected;
 }
 
 function buildHelpEmbeds() {
-  const newCommands = getAutoDetectedCommands();
-  const newSection =
-    newCommands.length > 0
-      ? `\n\n**More Commands**\n${newCommands.map((c) => `\`${c}\``).join(' ')}`
+  const extraCmds = getAutoDetectedCommands();
+  const extraBlock =
+    extraCmds.length > 0
+      ? `\n\n**More Commands**\n${extraCmds.map((c) => `\`${c}\``).join(' ')}`
       : '';
 
   const overview = new EmbedBuilder()
@@ -44,14 +50,18 @@ function buildHelpEmbeds() {
     .setTitle('Dragon Hunt — Commands')
     .setDescription(
       `**Hunting & Dragons**\n` +
-        `\`dragonhunt\` \`dh\` \`pickup\` \`collection\` \`dragon\` \`equip\` \`dragonrelease\` \`eggs\`\n\n` +
+        `\`dragonhunt\` \`dh\` \`pickup\` \`collection\` ` +
+        `\`dragon\` \`equip\` \`dragonrelease\` \`eggs\` \`rebirth\`\n\n` +
         `**Economy & Shop**\n` +
-        `\`balance\` \`shop\` \`buy\` \`inventory\` \`use\` \`trade\`\n\n` +
+        `\`balance\` \`shop\` \`buy\` \`inventory\` \`use\` \`trade\` \`eventshop\`\n\n` +
         `**Battles, Realms & Profile**\n` +
-        `\`team\` \`journey\` \`battle\` \`profile\` \`rank\` \`about\` \`ping\`\n\n` +
-        `**Event & Server**\n` +
-        `\`event\` \`evq\` \`channelcmd\`` +
-        newSection
+        `\`team\` \`journey\` \`battle\` \`profile\` \`rank\` \`myrank\` ` +
+        `\`leaderboard\` \`about\` \`ping\`\n\n` +
+        `**Event**\n` +
+        `\`event\` \`evq\`\n\n` +
+        `**Utilization**\n` +
+        `\`channelcmd\`` +
+        extraBlock
     )
     .setFooter({ text: 'Prefix: . • Browse categories below' });
 
@@ -60,11 +70,15 @@ function buildHelpEmbeds() {
     .setTitle('Hunt & Dragons')
     .setDescription(
       `**Wilds & Collection**\n` +
-        `\`dragonhunt\` \`dh\` \`hunt\` \`pickup\` \`collection\` \`dragons\` \`box\` \`zoo\`\n\n` +
-        `**Training, Equip & Eggs**\n` +
-        `\`dragon <id>\` \`dinfo\` \`equip <id>\` \`ed\` \`dragonrelease\` \`dr\` \`eggs\` \`hatch\``
+        `\`dragonhunt\` \`dh\` \`hunt\` \`pickup\` ` +
+        `\`collection\` \`dragons\` \`box\` \`zoo\`\n\n` +
+        `**Training, Equip, Rebirth & Eggs**\n` +
+        `\`dragon <id>\` \`dinfo\` \`equip <id>\` \`ed\` ` +
+        `\`dragonrelease\` \`dr\` \`rebirth\` \`eggs\` \`egg\` \`hatch\``
     )
-    .setFooter({ text: `Search: 2s (Tester) / 6s (Normal) • Release: 50–100 ${CURRENCY_ICONS.dust}` });
+    .setFooter({
+      text: `Search: 2s / 6s • Release: 50–100 ${CURRENCY_ICONS.dust}`,
+    });
 
   const economy = new EmbedBuilder()
     .setColor(0xf1c40f)
@@ -73,18 +87,22 @@ function buildHelpEmbeds() {
       `**Currency, Inventory & Trade**\n` +
         `\`balance\` \`bal\` \`inventory\` \`inv\` \`trade @user\`\n\n` +
         `**Market & Items**\n` +
-        `\`shop\` \`buy <item> [amount]\` \`use <item>\``
+        `\`shop\` \`eventshop\` \`buy <item> [amount]\` \`use <item>\``
     )
-    .setFooter({ text: `Exotic Pity: 0/100 via ${TALISMANS.exotic.icon}` });
+    .setFooter({
+      text: `Exotic Pity: 0/100 via ${TALISMANS.exotic.icon}`,
+    });
 
   const battles = new EmbedBuilder()
     .setColor(0xe74c3c)
-    .setTitle('Battles & Realms')
+    .setTitle('Battles, Realms & Utilization')
     .setDescription(
       `**Squad, Combat & Ranks**\n` +
-        `\`team\` \`journey\` \`battle [@user]\` \`rank\` \`lb\`\n\n` +
-        `**Profile, Event, Server & Info**\n` +
-        `\`profile [@user]\` \`event\` \`evq\` \`channelcmd\` \`about\` \`guide\` \`ping\``
+        `\`team\` \`journey\` \`battle [@user]\` \`rank\` \`myrank\` ` +
+        `\`leaderboard\` \`lb\`\n\n` +
+        `**Event, Utilization & Info**\n` +
+        `\`profile [@user]\` \`event\` \`evq\` \`channelcmd\` ` +
+        `\`about\` \`guide\` \`ping\``
     )
     .setFooter({ text: 'Active Squad: Up to 3 Dragons' });
 
@@ -96,19 +114,27 @@ function buildHelpRow(activeKey) {
     new ButtonBuilder()
       .setCustomId('help_overview')
       .setLabel('All Commands')
-      .setStyle(activeKey === 'overview' ? ButtonStyle.Primary : ButtonStyle.Secondary),
+      .setStyle(
+        activeKey === 'overview' ? ButtonStyle.Primary : ButtonStyle.Secondary
+      ),
     new ButtonBuilder()
       .setCustomId('help_hunting')
       .setLabel('Hunt & Dragons')
-      .setStyle(activeKey === 'hunting' ? ButtonStyle.Primary : ButtonStyle.Secondary),
+      .setStyle(
+        activeKey === 'hunting' ? ButtonStyle.Primary : ButtonStyle.Secondary
+      ),
     new ButtonBuilder()
       .setCustomId('help_economy')
       .setLabel('Shop & Economy')
-      .setStyle(activeKey === 'economy' ? ButtonStyle.Primary : ButtonStyle.Secondary),
+      .setStyle(
+        activeKey === 'economy' ? ButtonStyle.Primary : ButtonStyle.Secondary
+      ),
     new ButtonBuilder()
       .setCustomId('help_battles')
       .setLabel('Battles & Realms')
-      .setStyle(activeKey === 'battles' ? ButtonStyle.Primary : ButtonStyle.Secondary)
+      .setStyle(
+        activeKey === 'battles' ? ButtonStyle.Primary : ButtonStyle.Secondary
+      )
   );
 }
 
