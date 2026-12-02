@@ -18,6 +18,12 @@ const {
   rollDragonStats,
   getDragonTpsPercentage,
 } = require('../data/dragons');
+const {
+  EVENT_DURATION_DAYS,
+  setEventDurationFromNow,
+  addEventDuration,
+  setEventActive,
+} = require('../utils/klauss_event');
 
 const OWNER_ID = '577718126611791872';
 
@@ -164,7 +170,7 @@ function findDragonSpecies(query) {
 module.exports = {
   name: 'admin',
   aliases: ['adm', 'mod'],
-  description: 'Bot owner commands for managing players, dragons, economy, points, bans, tester mode, and maintenance',
+  description: 'Bot owner commands for managing players, dragons, economy, points, bans, tester mode, events, and maintenance',
   async execute(message, args) {
     if (!isAuthorizedAdmin(message)) {
       return message.reply('❌ Only the bot owner can use this command.');
@@ -189,13 +195,65 @@ module.exports = {
             '• `.admin resetpoints <user|7-digit-id>` — Reset a player\'s Rank Points to `0`\n' +
             '• `.admin ban <user|7-digit-id> <duration|perm> [reason]` — Bot-only ban (e.g., `1h`, `7d`, `perm`)\n' +
             '• `.admin unban <user|7-digit-id>` — Remove a player\'s bot ban\n' +
-            '• `.admin add testermode <user|7-digit-id>` — Enable Tester Mode (max dragons, max stats/rebirths, inf coins/shards)\n' +
+            '• `.admin add testermode <user|7-digit-id>` — Enable Tester Mode + grant Beta Dragon once\n' +
             '• `.admin remove testermode <user|7-digit-id>` — Disable Tester Mode and restore original user data\n' +
+            `• \`.admin event setduration <duration>\` — Set event duration from now (default cycle: \`${EVENT_DURATION_DAYS}d\`)\n` +
+            '• `.admin event addduration <duration>` — Add extra duration to active event\n' +
+            '• `.admin event enable` / `.admin event disable` — Toggle event active state\n' +
             '• `.admin disable [reason]` — Disable the bot for maintenance (Owner bypasses)\n' +
             '• `.admin enable` — Enable the bot back for all players\n' +
             '• `.admin wiped confirm` — Wipe all user records from `players.json`'
         );
       return message.reply({ embeds: [helpEmbed] });
+    }
+
+    // .admin event setduration / addduration / enable / disable
+    if (sub === 'event' || sub === 'events') {
+      const action = String(args[1] || '').toLowerCase();
+
+      if (action === 'setduration' || action === 'duration') {
+        const parsed = parseDurationMs(args[2]);
+        if (!parsed || parsed.permanent) {
+          return message.reply('❌ Usage: `.admin event setduration <duration>` (e.g., `25d`, `12h`, `30m`).');
+        }
+        const st = setEventDurationFromNow(parsed.ms, true);
+        const expUnix = Math.floor(Number(st.endsAt) / 1000);
+        return message.reply(
+          `⏳ Set **${st.name}** duration to **${parsed.label}** from now. Ends <t:${expUnix}:R> (<t:${expUnix}:f>).`
+        );
+      }
+
+      if (action === 'addduration' || action === 'extend') {
+        const parsed = parseDurationMs(args[2]);
+        if (!parsed || parsed.permanent) {
+          return message.reply('❌ Usage: `.admin event addduration <duration>` (e.g., `5d`, `6h`).');
+        }
+        const st = addEventDuration(parsed.ms);
+        const expUnix = Math.floor(Number(st.endsAt) / 1000);
+        return message.reply(
+          `➕ Added **${parsed.label}** to **${st.name}**. Event Ends: <t:${expUnix}:R> (<t:${expUnix}:f>).`
+        );
+      }
+
+      if (action === 'enable' || action === 'start') {
+        const st = setEventActive(true);
+        const expUnix = Math.floor(Number(st.endsAt) / 1000);
+        return message.reply(
+          `🟢 **${st.name}** is now **ACTIVE**! Ends <t:${expUnix}:R> (<t:${expUnix}:f>).`
+        );
+      }
+
+      if (action === 'disable' || action === 'stop' || action === 'end') {
+        const st = setEventActive(false);
+        return message.reply(`🔴 **${st.name}** has been **DISABLED/ENDED**.`);
+      }
+
+      return message.reply(
+        '❌ Usage:\n' +
+          '• `.admin event setduration <duration>` (e.g., `25d`)\n' +
+          '• `.admin event addduration <duration>` (e.g., `2d`)\n' +
+          '• `.admin event enable` / `.admin event disable`'
+      );
     }
 
     // .admin add testermode <user|7-digit-id> / .admin remove testermode <user|7-digit-id>
@@ -211,10 +269,15 @@ module.exports = {
       }
 
       if (sub === 'add') {
-        const updated = enableTesterMode(target.discordId);
+        const { user: updated, betaGranted } = enableTesterMode(target.discordId);
+        const betaNote = betaGranted
+          ? '• **Beta Tester Reward:** Granted **Beta Dragon** <a:Betatesters:1577456524131832029> (Shiny ✨ + Beta Badge <a:Beta:1577345546702815293>) once to main data!\n'
+          : '• **Beta Tester Reward:** Already claimed previously.\n';
+
         return message.reply(
           `🧪 **TESTER MODE ENABLED** for **${target.displayName}** (\`User ID: ${updated.userCode}\`)!\n` +
-            `• **Coins & Shards:** ∞ (Max/Infinite)\n` +
+            betaNote +
+            `• **Coins, Shards & Event Coins:** ∞ (Max/Infinite)\n` +
             `• **Dragons:** All species unlocked at **Lvl.50**, **5 Rebirths**, and **Max Stats**\n` +
             `• **Total DP:** ${formatDragonPower(updated.totalDragonPower)} *(Original data safely backed up)*`
         );
@@ -261,14 +324,17 @@ module.exports = {
         return message.reply({ embeds: [catalogEmbed] });
       }
 
-      const rolledStats = rollDragonStats(species.rarity, 1, false);
+      const isBetaSpecies = String(species.id) === 'beta_dragon' || Boolean(species.hasBetaBadge);
+      const rolledStats = rollDragonStats(species.rarity, 1, isBetaSpecies);
       const tps = getDragonTpsPercentage({
         rarity: species.rarity,
         baseStats: rolledStats,
       });
       const rarityObj = RARITIES[species.rarity] || RARITIES.COMMON;
 
-      const result = addDragonToUser(target.discordId, species, rolledStats, false);
+      const result = addDragonToUser(target.discordId, species, rolledStats, isBetaSpecies, {
+        betaBadge: isBetaSpecies,
+      });
       return message.reply(
         `✅ Gave ${species.icon} **${species.name}** ${rarityObj.icon} (\`ID: ${species.id}\`) to **${target.displayName}** (\`User ID: ${target.user.userCode}\`)!\n` +
           `• **Instance:** #${result.dragon.id} • **TPS:** ${tps}%\n` +
