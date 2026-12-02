@@ -23,6 +23,10 @@ const {
 } = require('./utils/database');
 const { DRAGONS, rollDragonStats } = require('./data/dragons');
 const { EVENT_COIN_ICON, recordQuestAction } = require('./utils/klauss_event');
+const {
+  canManageGuildCommands,
+  isCommandAllowedInGuildChannel,
+} = require('./utils/guild_controls');
 
 const OWNER_ID = '577718126611791872';
 const STRICT_INTERACTION_MSG = 'You are not interacting this command';
@@ -31,11 +35,7 @@ const TESTER_HUNT_SECONDS = 2;
 const NORMAL_HUNT_SECONDS = 6;
 const PREFIX = '.';
 
-const STATS_EMOJIS = {
-  ping: '📡',
-  community: '🌐',
-  bio: '📜',
-};
+const STATS_EMOJIS = { ping: '📡', community: '🌐', bio: '📜' };
 
 const EGG_RARITY_ODDS = [
   { rarity: 'COMMON', chance: 45 },
@@ -144,7 +144,7 @@ async function updateBotPresence(force = false) {
 }
 
 function rollEggDragonSpecies() {
-  const totalWeight = EGG_RARITY_ODDS.reduce((sum, item) => sum + item.chance, 0);
+  const totalWeight = EGG_RARITY_ODDS.reduce((s, item) => s + item.chance, 0);
   let pick = Math.random() * totalWeight;
   let chosenRarity = 'COMMON';
 
@@ -157,10 +157,7 @@ function rollEggDragonSpecies() {
   }
 
   const matching = DRAGONS.filter((d) => d.rarity === chosenRarity);
-  if (matching.length > 0) {
-    return matching[randInt(0, matching.length - 1)];
-  }
-  return DRAGONS[0];
+  return matching.length > 0 ? matching[randInt(0, matching.length - 1)] : DRAGONS[0];
 }
 
 function advanceHatchingEggsOnEncounter(userId) {
@@ -349,7 +346,7 @@ client.on('interactionCreate', async (interaction) => {
 
   const expectedOwnerId = commandMessageOwners.get(msgId);
   if (String(interaction.user.id) !== expectedOwnerId) {
-    return interaction
+    await interaction
       .reply({ content: STRICT_INTERACTION_MSG, ephemeral: true })
       .catch(() => {});
   }
@@ -491,6 +488,32 @@ client.on('messageCreate', async (message) => {
     return;
   }
 
+  const args = message.content.slice(PREFIX.length).trim().split(/ +/);
+  const commandName = args.shift()?.toLowerCase();
+  if (!commandName) return;
+
+  const isGuildStaff =
+    Boolean(message.guild) && canManageGuildCommands(message.member);
+
+  if (
+    message.guild &&
+    !isOwner &&
+    !isGuildStaff &&
+    commandName !== 'channelcmd'
+  ) {
+    const access = isCommandAllowedInGuildChannel(
+      message.guild.id,
+      message.channel.id,
+      commandName
+    );
+    if (!access.allowed) {
+      await message.channel
+        .send(`🚫 ${message.author}, ${access.reason}`)
+        .catch(() => {});
+      return;
+    }
+  }
+
   if (!isOwner) {
     const uid = String(message.author.id);
     const now = Date.now();
@@ -507,10 +530,6 @@ client.on('messageCreate', async (message) => {
 
     userCommandCooldowns.set(uid, now);
   }
-
-  const args = message.content.slice(PREFIX.length).trim().split(/ +/);
-  const commandName = args.shift()?.toLowerCase();
-  if (!commandName) return;
 
   if (['ping', 'botinfo'].includes(commandName)) {
     const sent = await message.channel.send('Checking bot status...').catch(() => null);
