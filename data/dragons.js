@@ -1,3 +1,4 @@
+
 const RARITIES = {
   COMMON: {
     key: 'COMMON',
@@ -96,6 +97,18 @@ const RARITIES = {
 const SHINY_ICON = '✨';
 const LUNAR_ICON = '<a:Lunaricon:1577478678466535484>';
 const BETA_ICON = '<a:Beta:1577345546702815293>';
+
+// Nerfed TPS roll brackets (10% - 100%)
+const NERFED_TPS_BRACKETS = [
+  { minTps: 10.0, maxTps: 30.9, weight: 45.0 },
+  { minTps: 31.9, maxTps: 55.9, weight: 25.0 },
+  { minTps: 56.9, maxTps: 65.9, weight: 18.0 },
+  { minTps: 66.9, maxTps: 75.9, weight: 12.0 },
+  { minTps: 76.9, maxTps: 84.9, weight: 5.2 },
+  { minTps: 85.9, maxTps: 93.9, weight: 1.2 },
+  { minTps: 94.9, maxTps: 98.9, weight: 0.5 },
+  { minTps: 99.1, maxTps: 100.0, weight: 0.16 },
+];
 
 const DRAGONS = [
   // Existing Dragons
@@ -376,6 +389,28 @@ function rollLunarMutation(hasLunarBracelet = false) {
   return Math.random() * 100 < 20; // 20% Lunar Mutation chance with Lunar Bracelet
 }
 
+function rollNerfedTpsPercentage(luckMultiplier = 1) {
+  const luckBonus = Math.max(0, (Number(luckMultiplier || 1) - 1) * 0.15);
+  const totalWeight = NERFED_TPS_BRACKETS.reduce((sum, b) => sum + b.weight, 0);
+  let pick = Math.random() * totalWeight;
+  let chosen = NERFED_TPS_BRACKETS[0];
+
+  for (let i = 0; i < NERFED_TPS_BRACKETS.length; i += 1) {
+    const bracket = NERFED_TPS_BRACKETS[i];
+    const effectiveWeight =
+      i >= 3 ? bracket.weight * (1 + luckBonus) : bracket.weight;
+    if (pick <= effectiveWeight) {
+      chosen = bracket;
+      break;
+    }
+    pick -= effectiveWeight;
+  }
+
+  const rolled =
+    chosen.minTps + Math.random() * Math.max(0, chosen.maxTps - chosen.minTps);
+  return Math.max(10, Math.min(100, Number(rolled.toFixed(1))));
+}
+
 function rollDragonStats(rarityKey, luckMultiplier = 1, forceMax = false, maxStatsChancePct = 0, isLunar = false) {
   const upperKey = String(rarityKey || 'COMMON').toUpperCase();
   const rarityObj = RARITIES[upperKey] || RARITIES.COMMON;
@@ -384,23 +419,31 @@ function rollDragonStats(rarityKey, luckMultiplier = 1, forceMax = false, maxSta
   const shouldForceMax =
     Boolean(forceMax) || (Number(maxStatsChancePct || 0) > 0 && Math.random() * 100 < Number(maxStatsChancePct));
 
-  const biasPower = Math.max(0.25, 1 / Math.log2(luckMultiplier + 2));
-
-  function rollStat({ min, max }) {
-    if (shouldForceMax) return max;
-    if (max <= min) return min;
-    const skewed = Math.pow(Math.random(), biasPower);
-    const val = Math.floor(min + skewed * (max - min));
-    return Math.min(val, max - 1);
-  }
-
+  const tpsPct = shouldForceMax ? 100 : rollNerfedTpsPercentage(luckMultiplier);
+  const tpsRatio = Math.max(0.1, Math.min(1, tpsPct / 100));
   const lunarMult = isLunar ? 1.15 : 1; // +15% all base stats based on rarity
 
+  function rollStat({ min, max }) {
+    if (shouldForceMax) {
+      return Math.round(max * lunarMult);
+    }
+    const lo = Number(min ?? 1);
+    const hi = Number(max ?? lo);
+    if (hi <= lo) return Math.max(1, Math.round(lo * lunarMult));
+
+    // Map TPS (10% - 100%) into stat range with slight per-stat jitter around the rolled TPS
+    const jitter = 1 + (Math.random() - 0.5) * 0.06;
+    const effectiveRatio = Math.max(0.1, Math.min(1, tpsRatio * jitter));
+    const rawVal = lo + (hi - lo) * effectiveRatio;
+    const clamped = Math.max(lo, Math.min(hi - 1, Math.round(rawVal)));
+    return Math.max(1, Math.round(clamped * lunarMult));
+  }
+
   return {
-    hp: Math.round(rollStat(ranges.hp) * lunarMult),
-    atk: Math.round(rollStat(ranges.atk) * lunarMult),
-    def: Math.round(rollStat(ranges.def) * lunarMult),
-    spd: Math.round(rollStat(ranges.spd) * lunarMult),
+    hp: rollStat(ranges.hp),
+    atk: rollStat(ranges.atk),
+    def: rollStat(ranges.def),
+    spd: rollStat(ranges.spd),
   };
 }
 
@@ -464,6 +507,7 @@ function formatDragonDisplayName(dragon) {
 module.exports = {
   RARITIES,
   DRAGONS,
+  NERFED_TPS_BRACKETS,
   SHINY_ICON,
   LUNAR_ICON,
   BETA_ICON,
@@ -471,6 +515,7 @@ module.exports = {
   rollDragonEncounter,
   rollShinyChance,
   rollLunarMutation,
+  rollNerfedTpsPercentage,
   rollDragonStats,
   getScaledStats,
   getDragonTpsPercentage,
