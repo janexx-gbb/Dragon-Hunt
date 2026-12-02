@@ -8,11 +8,11 @@ function buildHelpEmbeds() {
     .setTitle('Dragon Hunt — Commands')
     .setDescription(
       `**Hunting & Dragons**\n` +
-        `\`dragonhunt\` \`dh\` \`pickup\` \`collection\` \`dragon\` \`equip\` \`dragonrelease\`\n\n` +
+        `\`dragonhunt\` \`dh\` \`pickup\` \`collection\` \`dragon\` \`equip\` \`dragonrelease\` \`eggs\`\n\n` +
         `**Economy & Shop**\n` +
-        `\`balance\` \`shop\` \`buy\` \`inventory\` \`use\`\n\n` +
+        `\`balance\` \`shop\` \`buy\` \`inventory\` \`use\` \`trade\`\n\n` +
         `**Battles, Realms & Profile**\n` +
-        `\`team\` \`journey\` \`battle\` \`profile\` \`about\` \`ping\`\n\n` +
+        `\`team\` \`journey\` \`battle\` \`profile\` \`rank\` \`about\` \`ping\`\n\n` +
         `**Event**\n` +
         `\`event\` \`evq\``
     )
@@ -24,8 +24,8 @@ function buildHelpEmbeds() {
     .setDescription(
       `**Wilds & Collection**\n` +
         `\`dragonhunt\` \`dh\` \`hunt\` \`pickup\` \`collection\` \`dragons\` \`box\` \`zoo\`\n\n` +
-        `**Training & Equip**\n` +
-        `\`dragon <id>\` \`dinfo\` \`dprofile\` \`equip <id>\` \`ed\` \`eq\` \`dragonrelease\` \`dr\``
+        `**Training, Equip & Eggs**\n` +
+        `\`dragon <id>\` \`dinfo\` \`equip <id>\` \`ed\` \`dragonrelease\` \`dr\` \`eggs\` \`hatch\``
     )
     .setFooter({ text: `Search: 2s (Tester) / 6s (Normal) • Release: 50–100 ${CURRENCY_ICONS.dust}` });
 
@@ -33,8 +33,8 @@ function buildHelpEmbeds() {
     .setColor(0xf1c40f)
     .setTitle('Shop & Economy')
     .setDescription(
-      `**Currency & Inventory**\n` +
-        `\`balance\` \`bal\` \`inventory\` \`inv\`\n\n` +
+      `**Currency, Inventory & Trade**\n` +
+        `\`balance\` \`bal\` \`inventory\` \`inv\` \`trade @user\`\n\n` +
         `**Market & Items**\n` +
         `\`shop\` \`buy <item> [amount]\` \`use <item>\``
     )
@@ -44,8 +44,8 @@ function buildHelpEmbeds() {
     .setColor(0xe74c3c)
     .setTitle('Battles & Realms')
     .setDescription(
-      `**Squad & Combat**\n` +
-        `\`team\` \`journey\` \`battle [@user]\`\n\n` +
+      `**Squad, Combat & Ranks**\n` +
+        `\`team\` \`journey\` \`battle [@user]\` \`rank\` \`lb\`\n\n` +
         `**Profile, Event & Info**\n` +
         `\`profile [@user]\` \`event\` \`evq\` \`about\` \`guide\` \`ping\``
     )
@@ -83,7 +83,12 @@ module.exports = {
     const embeds = buildHelpEmbeds();
     let currentTab = 'overview';
 
-    const msg = await message.reply({
+    const sendFn =
+      typeof message.channel?.send === 'function'
+        ? (payload) => message.channel.send(payload)
+        : (payload) => message.reply(payload);
+
+    const msg = await sendFn({
       embeds: [embeds[currentTab]],
       components: [buildHelpRow(currentTab)],
     });
