@@ -15,6 +15,7 @@ const {
 const {
   grantPlayerExp,
   updateUser,
+  getUser,
   randInt,
   EGG_ICON,
   getBanStatus,
@@ -25,6 +26,9 @@ const { EVENT_COIN_ICON, recordQuestAction } = require('./utils/klauss_event');
 
 const OWNER_ID = '577718126611791872';
 const STRICT_INTERACTION_MSG = 'You are not interacting this command';
+const GLOBAL_COMMAND_COOLDOWN_MS = 5000;
+const TESTER_HUNT_SECONDS = 2;
+const NORMAL_HUNT_SECONDS = 6;
 
 // Optional: Palitan ng Discord Custom Emojis (<:name:id>) kung gusto mo
 const STATS_EMOJIS = {
@@ -47,6 +51,20 @@ let lastKnownPlayerCount = -1;
 
 // Stores messageId -> ownerUserId for all command messages with buttons/select menus
 const commandMessageOwners = new Map();
+
+// Strict 5-second command cooldown tracker per userId
+const userCommandCooldowns = new Map();
+
+function getHuntSearchSeconds(userId) {
+  try {
+    const u = getUser(userId);
+    return u?.testerMode ? TESTER_HUNT_SECONDS : NORMAL_HUNT_SECONDS;
+  } catch {
+    return NORMAL_HUNT_SECONDS;
+  }
+}
+
+client.getHuntSearchSeconds = getHuntSearchSeconds;
 
 function trackCommandMessageOwner(sentMsg, ownerId) {
   if (!sentMsg || !sentMsg.id) return;
@@ -354,13 +372,14 @@ client.on('guildCreate', async (guild) => {
 
     if (!channel) return;
 
+    const huntSecs = NORMAL_HUNT_SECONDS;
     const welcomeEmbed = new EmbedBuilder()
       .setColor(0x9b59b6)
       .setTitle(`A Rift Has Opened! ${client.user.username} Has Arrived`)
       .setDescription(
         `Track wild dragons across the wilds, seal them with **Talismans**, level up your squad, and battle rival tamers!\n\n` +
           `**How to Start:**\n` +
-          `1️⃣ Type \`.dragonhunt\` or \`.dh\` to search for 10 seconds.\n` +
+          `1️⃣ Type \`.dragonhunt\` or \`.dh\` to search for ${huntSecs} seconds.\n` +
           `2️⃣ Check \`.collection\` and \`.dragon <id>\` to view profiles, feed treats, or check stats.\n` +
           `3️⃣ Set your squad with \`.team\` and explore \`.journey\` or \`.battle\`.`
       )
@@ -385,7 +404,7 @@ client.on('guildCreate', async (guild) => {
         await interaction.reply({
           content:
             `**How to Play:**\n` +
-            `• **Hunt (\`.dh\`):** Search for 10 seconds to find a Wild Dragon, a Lost Treasure (\`.pickup\`), or nothing.\n` +
+            `• **Hunt (\`.dh\`):** Search for ${huntSecs} seconds to find a Wild Dragon, a Lost Treasure (\`.pickup\`), or nothing.\n` +
             `• **Train (\`.dragon <id>\`):** Feed food to level up (Max Lv. 50) and boost HP/ATK/DEF by +5% per level (SPD stays untouched).\n` +
             `• **Battle (\`.team\`, \`.journey\`, \`.battle\`):** Build a 3-dragon team to clear realms or duel players.`,
           ephemeral: true,
@@ -463,6 +482,23 @@ client.on('messageCreate', async (message) => {
         .catch(() => {});
     }
     return;
+  }
+
+  // 3. Strict 5-Second Global Command Cooldown for all non-owner users
+  if (!isOwner) {
+    const uid = String(message.author.id);
+    const now = Date.now();
+    const lastUsedAt = Number(userCommandCooldowns.get(uid) || 0);
+    const elapsed = now - lastUsedAt;
+
+    if (elapsed < GLOBAL_COMMAND_COOLDOWN_MS) {
+      const remainingSec = ((GLOBAL_COMMAND_COOLDOWN_MS - elapsed) / 1000).toFixed(1);
+      return message
+        .reply(`⏳ Slow down! Please wait **${remainingSec}s** before using another command.`)
+        .catch(() => {});
+    }
+
+    userCommandCooldowns.set(uid, now);
   }
 
   const args = message.content.slice(prefix.length).trim().split(/ +/);
@@ -561,3 +597,10 @@ process.on('uncaughtException', (error) => {
 });
 
 client.login(process.env.DISCORD_TOKEN);
+
+module.exports = {
+  getHuntSearchSeconds,
+  GLOBAL_COMMAND_COOLDOWN_MS,
+  TESTER_HUNT_SECONDS,
+  NORMAL_HUNT_SECONDS,
+};
