@@ -30,7 +30,6 @@ const GLOBAL_COMMAND_COOLDOWN_MS = 5000;
 const TESTER_HUNT_SECONDS = 2;
 const NORMAL_HUNT_SECONDS = 6;
 
-// Optional: Palitan ng Discord Custom Emojis (<:name:id>) kung gusto mo
 const STATS_EMOJIS = {
   ping: '📡',
   community: '🌐',
@@ -49,10 +48,7 @@ client.commands = new Collection();
 const prefix = '.';
 let lastKnownPlayerCount = -1;
 
-// Stores messageId -> ownerUserId for all command messages with buttons/select menus
 const commandMessageOwners = new Map();
-
-// Strict 5-second command cooldown tracker per userId
 const userCommandCooldowns = new Map();
 
 function getHuntSearchSeconds(userId) {
@@ -70,14 +66,12 @@ function trackCommandMessageOwner(sentMsg, ownerId) {
   if (!sentMsg || !sentMsg.id) return;
   if (Array.isArray(sentMsg.components) && sentMsg.components.length > 0) {
     commandMessageOwners.set(sentMsg.id, String(ownerId));
-    // Auto-cleanup after 15 minutes para hindi mapuno ang RAM
     setTimeout(() => {
       commandMessageOwners.delete(sentMsg.id);
     }, 15 * 60 * 1000);
   }
 }
 
-// Binibilang ang total users na nakapaglaro mula sa players.json / users.json
 function getTotalPlayersCount() {
   const possiblePaths = [
     path.join(__dirname, 'data', 'players.json'),
@@ -106,7 +100,6 @@ function getTotalPlayersCount() {
   return 0;
 }
 
-// Naglalagay ng total users at server count sa mismong Discord Bot Status
 async function updateBotPresence(force = false) {
   if (!client.user) return;
   const serverCount = client.guilds.cache.size;
@@ -249,7 +242,6 @@ async function processPlayerProgression(message, userId, xpGain, isHuntEncounter
   }
 }
 
-// Levenshtein distance for typo suggestions (e.g., .cok -> .col)
 function levenshteinDistance(a = '', b = '') {
   const s = String(a).toLowerCase();
   const t = String(b).toLowerCase();
@@ -304,7 +296,6 @@ function findClosestCommandSuggestion(typedName) {
   return best ? `${prefix}${best}` : null;
 }
 
-// Safely load all commands from ./commands
 const commandsPath = path.join(__dirname, 'commands');
 if (fs.existsSync(commandsPath)) {
   const commandFiles = fs.readdirSync(commandsPath).filter((file) => file.endsWith('.js'));
@@ -328,17 +319,21 @@ client.once('clientReady', async () => {
   }, 5 * 60 * 1000);
 });
 
-// Global Strict Interaction Guard para sa lahat ng commands na may buttons/menus
+// Global Strict Interaction Guard (allows duel/trade/welcome buttons handled by their own collectors)
 client.on('interactionCreate', async (interaction) => {
   if (!interaction.isMessageComponent()) return;
 
-  // Exceptions: trade buttons (dalawang players) at welcome guide buttons
-  if (
-    interaction.customId === 'trade_confirm' ||
-    interaction.customId === 'trade_cancel' ||
-    interaction.customId === 'welcome_guide' ||
-    interaction.customId === 'welcome_commands'
-  ) {
+  const exemptIds = new Set([
+    'trade_confirm',
+    'trade_cancel',
+    'welcome_guide',
+    'welcome_commands',
+    'duel_accept',
+    'duel_decline',
+    'battle_accept',
+    'battle_decline',
+  ]);
+  if (exemptIds.has(interaction.customId)) {
     return;
   }
 
@@ -347,14 +342,15 @@ client.on('interactionCreate', async (interaction) => {
 
   const expectedOwnerId = commandMessageOwners.get(msgId);
   if (String(interaction.user.id) !== expectedOwnerId) {
-    return interaction.reply({
-      content: STRICT_INTERACTION_MSG,
-      ephemeral: true,
-    }).catch(() => {});
+    return interaction
+      .reply({
+        content: STRICT_INTERACTION_MSG,
+        ephemeral: true,
+      })
+      .catch(() => {});
   }
 });
 
-// Automatic Welcome & Starter Guide when added to a server
 client.on('guildCreate', async (guild) => {
   await updateBotPresence(true).catch(() => {});
 
@@ -429,14 +425,12 @@ client.on('guildDelete', async () => {
   await updateBotPresence(true).catch(() => {});
 });
 
-// Prefix Command Handler (.) + Chat EXP + Daily Event Quest Tracking
 client.on('messageCreate', async (message) => {
   if (message.author.bot) return;
 
   const isOwner = String(message.author.id) === OWNER_ID;
   const isCommand = message.content.startsWith(prefix) && !message.content.startsWith('..');
 
-  // 1. Global Maintenance Mode Check (.admin disable / .admin enable)
   const maintenance = getBotMaintenance();
   if (maintenance.disabled && !isOwner) {
     if (isCommand) {
@@ -447,7 +441,6 @@ client.on('messageCreate', async (message) => {
     return;
   }
 
-  // 2. Global Bot-Level Ban Check (.admin ban / .admin unban)
   if (!isOwner) {
     const banCheck = getBanStatus(message.author.id);
     if (banCheck.banned) {
@@ -484,7 +477,6 @@ client.on('messageCreate', async (message) => {
     return;
   }
 
-  // 3. Strict 5-Second Global Command Cooldown for all non-owner users
   if (!isOwner) {
     const uid = String(message.author.id);
     const now = Date.now();
@@ -505,7 +497,6 @@ client.on('messageCreate', async (message) => {
   const commandName = args.shift()?.toLowerCase();
   if (!commandName) return;
 
-  // Built-in .ping / .botinfo command
   if (['ping', 'botinfo'].includes(commandName)) {
     const sent = await message.reply('Checking bot status...').catch(() => null);
     if (!sent) return;
@@ -557,7 +548,6 @@ client.on('messageCreate', async (message) => {
     return;
   }
 
-  // I-wrap ang message.reply at message.channel.send para ma-track lahat ng interactive components
   const authorId = String(message.author.id);
   const originalReply = message.reply.bind(message);
   const originalSend = message.channel.send.bind(message.channel);
@@ -587,7 +577,6 @@ client.on('messageCreate', async (message) => {
   }
 });
 
-// Global Crash Prevention
 process.on('unhandledRejection', (error) => {
   console.error('Unhandled promise rejection:', error);
 });
