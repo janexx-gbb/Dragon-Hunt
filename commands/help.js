@@ -1,4 +1,3 @@
-
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } = require('discord.js');
 const { CURRENCY_ICONS } = require('../data/item');
 const { TALISMANS } = require('../data/talismans');
@@ -6,72 +5,51 @@ const { TALISMANS } = require('../data/talismans');
 function buildHelpEmbeds() {
   const overview = new EmbedBuilder()
     .setColor(0x9b59b6)
-    .setTitle('Dragon Hunt — Command List')
+    .setTitle('Dragon Hunt — Commands')
     .setDescription(
-      `Prefix: \`.\` | Use the buttons below to browse command categories.\n\n` +
-        `**Hunting & Dragons**\n` +
-        `\`.dragonhunt\` / \`.dh\` — Search the wilds for 10s for dragons or lost treasures\n` +
-        `\`.pickup\` — Claim a Lost Treasure that appeared in chat\n` +
-        `\`.collection\` / \`.dragons\` — View all your captured dragons & IDs\n` +
-        `\`.dragon <id>\` — View a dragon's profile, feed food, or inspect stats\n` +
-        `\`.dragonrelease\` / \`.dr <id|dupes>\` — Release duplicates for 50–100 ${CURRENCY_ICONS.dust}\n\n` +
+      `**Hunting & Dragons**\n` +
+        `\`dragonhunt\` \`dh\` \`pickup\` \`collection\` \`dragon\` \`equip\` \`dragonrelease\`\n\n` +
         `**Economy & Shop**\n` +
-        `\`.balance\` / \`.bal\` — Check your Dragon Coins & Dust\n` +
-        `\`.shop\` — Browse Talismans & Dragon Food\n` +
-        `\`.buy <item> [amount]\` — Buy Talismans or Food from the shop\n` +
-        `\`.inventory\` / \`.inv\` — View owned Talismans, Food & Exotic Pity\n\n` +
-        `**Battles, Realms & Info**\n` +
-        `\`.team\` — Manage your active 3-dragon battle squad\n` +
-        `\`.journey\` — Explore worlds & battle NPC Tamers and Bosses\n` +
-        `\`.battle [@user]\` — Challenge another tamer to a dragon duel\n` +
-        `\`.profile [@user]\` — View your Dragon Tamer profile\n` +
-        `\`.about\` / \`.guide\` — How to play, starter guide & bot info`
+        `\`balance\` \`shop\` \`buy\` \`inventory\` \`use\`\n\n` +
+        `**Battles, Realms & Profile**\n` +
+        `\`team\` \`journey\` \`battle\` \`profile\` \`about\` \`ping\`\n\n` +
+        `**Event**\n` +
+        `\`event\` \`evq\``
     )
-    .setFooter({ text: 'Tip: Type .about for a full beginner walkthrough!' });
+    .setFooter({ text: 'Prefix: . • Browse categories below' });
 
   const hunting = new EmbedBuilder()
     .setColor(0x2ecc71)
-    .setTitle('Hunting & Dragon Training')
+    .setTitle('Hunt & Dragons')
     .setDescription(
-      `• \`.dragonhunt\` (or \`.dh\`, \`.hunt\`)\n` +
-        `  Tracks the wilds for **10 seconds**. You may encounter a **Wild Dragon**, uncover a **Lost Treasure**, or find nothing wandering around.\n` +
-        `• \`.pickup\`\n` +
-        `  Claims a **Lost Treasure** before it disappears.\n` +
-        `• \`.collection\` (or \`.dragons\`, \`.box\`)\n` +
-        `  Lists every dragon you have sealed along with its unique \`#ID\`, rarity tier, and level.\n` +
-        `• \`.dragon <id>\`\n` +
-        `  Opens your dragon's profile card with **Feed** (${CURRENCY_ICONS.feed}) and **Stats** (${CURRENCY_ICONS.stats}) buttons. Each level increases **HP, ATK, and DEF by +5%** (up to Level 50), while **SPD** stays permanent.\n` +
-        `• \`.dragonrelease <id|dupes>\` (or \`.dr\`)\n` +
-        `  Releases duplicate dragons for **50–100** ${CURRENCY_ICONS.dust} each.`
-    );
+      `**Wilds & Collection**\n` +
+        `\`dragonhunt\` \`dh\` \`hunt\` \`pickup\` \`collection\` \`dragons\` \`box\` \`zoo\`\n\n` +
+        `**Training & Equip**\n` +
+        `\`dragon <id>\` \`dinfo\` \`dprofile\` \`equip <id>\` \`ed\` \`eq\` \`dragonrelease\` \`dr\``
+    )
+    .setFooter({ text: `Search: 2s (Tester) / 6s (Normal) • Release: 50–100 ${CURRENCY_ICONS.dust}` });
 
   const economy = new EmbedBuilder()
     .setColor(0xf1c40f)
-    .setTitle('Economy, Talismans & Shop')
+    .setTitle('Shop & Economy')
     .setDescription(
-      `• \`.balance\` (or \`.bal\`)\n` +
-        `  Displays your ${CURRENCY_ICONS.coins} Dragon Coins and ${CURRENCY_ICONS.dust} Dust.\n` +
-        `• \`.shop\`\n` +
-        `  Opens the multi-page Talisman & Food market.\n` +
-        `• \`.buy <item> [amount]\`\n` +
-        `  Example: \`.buy common 3\`, \`.buy exotic\`, \`.buy apple 5\`, \`.buy bread 2\`.\n` +
-        `• \`.inventory\` (or \`.inv\`)\n` +
-        `  Shows your stored Talismans, Food items, and ${TALISMANS.exotic.icon} **Exotic Pity (0/100)** counter.`
-    );
+      `**Currency & Inventory**\n` +
+        `\`balance\` \`bal\` \`inventory\` \`inv\`\n\n` +
+        `**Market & Items**\n` +
+        `\`shop\` \`buy <item> [amount]\` \`use <item>\``
+    )
+    .setFooter({ text: `Exotic Pity: 0/100 via ${TALISMANS.exotic.icon}` });
 
   const battles = new EmbedBuilder()
     .setColor(0xe74c3c)
-    .setTitle('Squads, Journey & Battles')
+    .setTitle('Battles & Realms')
     .setDescription(
-      `• \`.team\`\n` +
-        `  Equip up to **3 dragons** into your active vanguard for battles.\n` +
-        `• \`.journey\`\n` +
-        `  Travel across worlds, challenge NPC Dragon Tamers, and defeat Realm Bosses.\n` +
-        `• \`.battle [@user]\`\n` +
-        `  Test your 3-dragon squad against another player in chat.\n` +
-        `• \`.profile [@user]\`\n` +
-        `  Check tamer stats, currency, dragons owned, and pity progress.`
-    );
+      `**Squad & Combat**\n` +
+        `\`team\` \`journey\` \`battle [@user]\`\n\n` +
+        `**Profile, Event & Info**\n` +
+        `\`profile [@user]\` \`event\` \`evq\` \`about\` \`guide\` \`ping\``
+    )
+    .setFooter({ text: 'Active Squad: Up to 3 Dragons' });
 
   return { overview, hunting, economy, battles };
 }
