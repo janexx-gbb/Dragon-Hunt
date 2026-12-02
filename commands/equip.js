@@ -1,3 +1,4 @@
+
 const { EmbedBuilder } = require('discord.js');
 const { getUser, updateUser, REBIRTH_ICON } = require('../utils/database');
 const { RARITIES } = require('../data/dragons');
@@ -5,7 +6,7 @@ const { RARITIES } = require('../data/dragons');
 module.exports = {
   name: 'equip',
   aliases: ['ed', 'eq', 'equipdragon'],
-  description: 'Equip a dragon by ID so it appears on your profile',
+  description: 'Equip a dragon by ID so it appears on your profile and .dragon',
   async execute(message, args) {
     const userData = getUser(message.author.id);
     const dragons = Array.isArray(userData.dragons) ? userData.dragons : [];
@@ -54,7 +55,7 @@ module.exports = {
       .setTitle('✅ Dragon Equipped!')
       .setDescription(
         `${foundDragon.icon} **${foundDragon.name}** (\`#${foundDragon.id}\`) • **Lvl.${foundDragon.level || 1}**${rebirthDisplay}\n` +
-          `This dragon is now displayed on your \`.profile\`!`
+          `This dragon is now displayed on your \`.profile\` and \`.dragon\`!`
       );
 
     return message.reply({ embeds: [embed] });
