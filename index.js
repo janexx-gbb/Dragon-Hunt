@@ -21,6 +21,7 @@ const {
   getBotMaintenance,
 } = require('./utils/database');
 const { DRAGONS, rollDragonStats } = require('./data/dragons');
+const { EVENT_COIN_ICON, recordQuestAction } = require('./utils/klauss_event');
 
 const OWNER_ID = '577718126611791872';
 const STRICT_INTERACTION_MSG = 'You are not interacting this command';
@@ -164,6 +165,8 @@ function advanceHatchingEggsOnEncounter(userId) {
           icon: species.icon,
           rarity: species.rarity,
           shiny: false,
+          lunar: false,
+          betaBadge: false,
           rebirths: 0,
           level: 1,
           xp: 0,
@@ -407,7 +410,7 @@ client.on('guildDelete', async () => {
   await updateBotPresence(true).catch(() => {});
 });
 
-// Prefix Command Handler (.) + Chat EXP
+// Prefix Command Handler (.) + Chat EXP + Daily Event Quest Tracking
 client.on('messageCreate', async (message) => {
   if (message.author.bot) return;
 
@@ -445,6 +448,20 @@ client.on('messageCreate', async (message) => {
 
   if (!isCommand) {
     await processPlayerProgression(message, message.author.id, randInt(10, 20), false).catch(() => {});
+    const questRes = recordQuestAction(message.author.id, 'chat', 1);
+    if (questRes.newlyCompleted.length > 0) {
+      const totalReward = questRes.newlyCompleted.reduce((sum, q) => sum + Number(q.reward || 0), 0);
+      updateUser(message.author.id, (u) => {
+        u.eventCoins = Number(u.eventCoins || 0) + totalReward;
+        return u;
+      });
+      const titles = questRes.newlyCompleted.map((q) => `\`#${q.index}\` ${q.label}`).join(', ');
+      await message.channel
+        .send(
+          `🎄 ${message.author} completed daily event quest(s): ${titles} and earned **+${totalReward}** ${EVENT_COIN_ICON}!`
+        )
+        .catch(() => {});
+    }
     return;
   }
 
