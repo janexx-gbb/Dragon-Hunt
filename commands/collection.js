@@ -1,4 +1,3 @@
-
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } = require('discord.js');
 const { getUser, REBIRTH_ICON } = require('../utils/database');
 const { RARITIES } = require('../data/dragons');
@@ -14,7 +13,7 @@ const RARITY_WEIGHT = {
   RARE: 1,
   COMMON: 0,
 };
-const RARITY_FILTERS = ['ALL', 'GOD', 'MYTHIC', 'LEGENDARY', 'EPIC', 'RARE', 'COMMON'];
+const RARITY_FILTERS = ['ALL', 'GOD', 'EVENT', 'MYTHIC', 'LEGENDARY', 'EPIC', 'RARE', 'COMMON'];
 
 function getRarityFilterLabel(filterKey) {
   if (!filterKey || filterKey === 'ALL') return 'All';
