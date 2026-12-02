@@ -5,14 +5,31 @@ const {
   canManageGuildCommands,
 } = require('../utils/guild_controls');
 
-function parseTargetChannel(message, rawToken) {
-  const mentioned = message.mentions.channels.first();
-  if (mentioned) return mentioned;
-  const clean = String(rawToken || '').replace(/[<#>]/g, '').trim();
-  if (/^\d{17,20}$/.test(clean) && message.guild) {
-    return message.guild.channels.cache.get(clean) || null;
+function parseTargetChannels(message, rawTokens = []) {
+  const foundIds = new Set();
+
+  if (message.mentions?.channels?.size > 0) {
+    for (const [id] of message.mentions.channels) {
+      foundIds.add(String(id));
+    }
   }
-  return message.channel;
+
+  for (const token of rawTokens) {
+    const clean = String(token || '').replace(/[<#>]/g, '').trim();
+    if (/^\d{17,20}$/.test(clean) && message.guild?.channels?.cache?.has(clean)) {
+      foundIds.add(clean);
+    }
+  }
+
+  if (foundIds.size === 0 && rawTokens.length === 0 && message.channel?.id) {
+    foundIds.add(String(message.channel.id));
+  }
+
+  return Array.from(foundIds);
+}
+
+function isChannelToken(token) {
+  return /^<#?\d{17,20}>$/.test(String(token || '').trim());
 }
 
 module.exports = {
@@ -25,9 +42,13 @@ module.exports = {
       return;
     }
 
-    if (!canManageGuildCommands(message.member)) {
+    const member =
+      message.member ||
+      (await message.guild.members.fetch(message.author.id).catch(() => null));
+
+    if (!canManageGuildCommands(member)) {
       await message.channel.send(
-        'Only the **Server Owner** or members with **Administrator** can use this.'
+        'Only the **Server Owner** or **Administrator** can use this.'
       );
       return;
     }
@@ -53,10 +74,10 @@ module.exports = {
         .setColor(0x5865f2)
         .setTitle('Server Command & Channel Controls')
         .setDescription(
-          `• **Disable Channel:** \`.channelcmd disable [#channel]\`\n` +
-            `• **Enable Channel:** \`.channelcmd enable [#channel]\`\n` +
-            `• **Disable Command:** \`.channelcmd disablecmd <cmd> [#channel]\`\n` +
-            `• **Enable Command:** \`.channelcmd enablecmd <cmd> [#channel]\``
+          `• **Disable Channel(s):** \`.channelcmd disable [#ch1 #ch2 ...]\`\n` +
+            `• **Enable Channel(s):** \`.channelcmd enable [#ch1 #ch2 ...]\`\n` +
+            `• **Disable Cmd(s):** \`.channelcmd disablecmd <cmd...> [#ch...]\`\n` +
+            `• **Enable Cmd(s):** \`.channelcmd enablecmd <cmd...> [#ch...]\``
         )
         .addFields(
           { name: 'Disabled Channels', value: chList, inline: false },
@@ -73,69 +94,91 @@ module.exports = {
     }
 
     if (sub === 'disable' || sub === 'enable') {
-      const targetCh = parseTargetChannel(message, args[1]);
-      if (!targetCh) {
-        await message.channel.send('Channel not found.');
+      const channelIds = parseTargetChannels(message, args.slice(1));
+      if (channelIds.length === 0) {
+        await message.channel.send('No valid channels found.');
         return;
       }
 
-      const cid = String(targetCh.id);
       updateGuildConfig(message.guild.id, (cfg) => {
         const set = new Set(cfg.disabledChannels);
-        if (sub === 'disable') set.add(cid);
-        else set.delete(cid);
+        for (const cid of channelIds) {
+          if (sub === 'disable') set.add(cid);
+          else set.delete(cid);
+        }
         cfg.disabledChannels = Array.from(set);
         return cfg;
       });
 
       const stateWord = sub === 'disable' ? 'disabled' : 'enabled';
-      await message.channel.send(`Commands are now **${stateWord}** in <#${cid}>.`);
+      const formattedList = channelIds.map((id) => `<#${id}>`).join(', ');
+      await message.channel.send(`Commands are now **${stateWord}** in ${formattedList}.`);
       return;
     }
 
     if (sub === 'disablecmd' || sub === 'enablecmd') {
-      const cmdName = String(args[1] || '').replace(/^\./, '').toLowerCase();
-      if (!cmdName) {
+      const rest = args.slice(1);
+      const cmdTokens = [];
+      const chTokens = [];
+
+      for (const token of rest) {
+        if (isChannelToken(token)) {
+          chTokens.push(token);
+        } else {
+          const cleanCmd = String(token || '').replace(/^\./, '').toLowerCase().trim();
+          if (cleanCmd) cmdTokens.push(cleanCmd);
+        }
+      }
+
+      if (cmdTokens.length === 0) {
         await message.channel.send(
-          `Usage: \`.channelcmd ${sub} <command_name> [#channel]\``
+          `Usage: \`.channelcmd ${sub} <cmd1> [cmd2...] [#ch1 #ch2...]\``
         );
         return;
       }
 
-      const hasChannelArg =
-        Boolean(message.mentions.channels.first()) ||
-        /^<#?\d{17,20}>$/.test(String(args[2] || ''));
+      const uniqueCmds = Array.from(new Set(cmdTokens));
+      const formattedCmds = uniqueCmds.map((c) => `\`${c}\``).join(', ');
+      const verb = sub === 'disablecmd' ? 'Disabled' : 'Enabled';
 
-      if (hasChannelArg) {
-        const targetCh = parseTargetChannel(message, args[2]);
-        const cid = String(targetCh?.id || message.channel.id);
+      if (chTokens.length > 0) {
+        const channelIds = parseTargetChannels(message, chTokens);
+        if (channelIds.length === 0) {
+          await message.channel.send('No valid channels found.');
+          return;
+        }
 
         updateGuildConfig(message.guild.id, (cfg) => {
-          const curList = Array.isArray(cfg.disabledCommandsByChannel[cid])
-            ? [...cfg.disabledCommandsByChannel[cid]]
-            : [];
-          const set = new Set(curList.map((c) => String(c).toLowerCase()));
-          if (sub === 'disablecmd') set.add(cmdName);
-          else set.delete(cmdName);
-          cfg.disabledCommandsByChannel[cid] = Array.from(set);
+          for (const cid of channelIds) {
+            const curList = Array.isArray(cfg.disabledCommandsByChannel[cid])
+              ? [...cfg.disabledCommandsByChannel[cid]]
+              : [];
+            const set = new Set(curList.map((c) => String(c).toLowerCase()));
+            for (const cmdName of uniqueCmds) {
+              if (sub === 'disablecmd') set.add(cmdName);
+              else set.delete(cmdName);
+            }
+            cfg.disabledCommandsByChannel[cid] = Array.from(set);
+          }
           return cfg;
         });
 
-        const verb = sub === 'disablecmd' ? 'Disabled' : 'Enabled';
-        await message.channel.send(`${verb} \`${cmdName}\` in <#${cid}>.`);
+        const formattedChs = channelIds.map((id) => `<#${id}>`).join(', ');
+        await message.channel.send(`${verb} ${formattedCmds} in ${formattedChs}.`);
         return;
       }
 
       updateGuildConfig(message.guild.id, (cfg) => {
         const set = new Set(cfg.disabledCommandsGlobal);
-        if (sub === 'disablecmd') set.add(cmdName);
-        else set.delete(cmdName);
+        for (const cmdName of uniqueCmds) {
+          if (sub === 'disablecmd') set.add(cmdName);
+          else set.delete(cmdName);
+        }
         cfg.disabledCommandsGlobal = Array.from(set);
         return cfg;
       });
 
-      const verb = sub === 'disablecmd' ? 'Disabled' : 'Enabled';
-      await message.channel.send(`${verb} \`${cmdName}\` across this server.`);
+      await message.channel.send(`${verb} ${formattedCmds} across this server.`);
       return;
     }
 
