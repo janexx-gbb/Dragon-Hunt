@@ -135,13 +135,19 @@ module.exports = {
     const user = getUser(userId);
 
     const rawId = args[0]?.replace('#', '');
-    const dragonId = rawId ? parseInt(rawId, 10) : user.dragons[0]?.id;
+    const equippedDragon =
+      typeof user.activeDragonId === 'number'
+        ? user.dragons.find((d) => Number(d.id) === Number(user.activeDragonId))
+        : null;
+    const dragonId = rawId
+      ? parseInt(rawId, 10)
+      : equippedDragon?.id ?? user.dragons[0]?.id;
 
     if (!dragonId || Number.isNaN(dragonId)) {
       return message.reply('Specify a Dragon ID! Example: `.dragon 1`');
     }
 
-    const dragonIndex = user.dragons.findIndex((d) => d.id === dragonId);
+    const dragonIndex = user.dragons.findIndex((d) => Number(d.id) === dragonId);
     if (dragonIndex === -1) {
       return message.reply(`You don't own a dragon with ID \`#${dragonId}\`.`);
     }
@@ -160,7 +166,7 @@ module.exports = {
 
     collector.on('collect', async (interaction) => {
       const latestUser = getUser(userId);
-      const idx = latestUser.dragons.findIndex((d) => d.id === dragonId);
+      const idx = latestUser.dragons.findIndex((d) => Number(d.id) === dragonId);
       if (idx === -1) {
         return interaction.update({
           content: 'Dragon no longer exists in your collection.',
@@ -229,7 +235,7 @@ module.exports = {
 
         updateUser(userId, (u) => {
           u.items[foodKey] = Math.max(0, (u.items[foodKey] || 0) - 1);
-          const targetIdx = u.dragons.findIndex((d) => d.id === dragonId);
+          const targetIdx = u.dragons.findIndex((d) => Number(d.id) === dragonId);
           if (targetIdx !== -1) {
             u.dragons[targetIdx] = updatedDragon;
           }
