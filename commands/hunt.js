@@ -3,6 +3,7 @@ const { getUser, updateUser, addDragonToUser } = require('../utils/database');
 const {
   RARITIES,
   rollDragonEncounter,
+  rollLunarMutation,
   rollDragonStats,
   getScaledStats,
   getDragonTpsPercentage,
@@ -12,6 +13,21 @@ const { CURRENCY_ICONS, rollTreasureDrop } = require('../data/item');
 
 const activeHunts = new Set();
 const channelTreasures = new Map(); // channelId -> { treasure, expiresAt }
+
+const TESTER_HUNT_SECONDS = 2;
+const NORMAL_HUNT_SECONDS = 6;
+
+function resolveHuntSearchSeconds(message, userId) {
+  if (typeof message?.client?.getHuntSearchSeconds === 'function') {
+    return Number(message.client.getHuntSearchSeconds(userId)) || NORMAL_HUNT_SECONDS;
+  }
+  try {
+    const u = getUser(userId);
+    return u?.testerMode ? TESTER_HUNT_SECONDS : NORMAL_HUNT_SECONDS;
+  } catch {
+    return NORMAL_HUNT_SECONDS;
+  }
+}
 
 function getEntityEmojiUrl(entity) {
   if (!entity || typeof entity !== 'object') return null;
@@ -58,7 +74,7 @@ function buildTalismanButtons(userTalismans) {
 module.exports = {
   name: 'dragonhunt',
   aliases: ['dh', 'hunt'],
-  description: 'Search for wild dragons or lost treasures for 10 seconds',
+  description: 'Search for wild dragons or lost treasures (2s for testers, 6s for normal users)',
   channelTreasures,
   async execute(message) {
     const userId = message.author.id;
@@ -70,11 +86,13 @@ module.exports = {
 
     activeHunts.add(userId);
 
+    const searchSeconds = resolveHuntSearchSeconds(message, userId);
+
     const searchingMsg = await message.reply({
       embeds: [
         new EmbedBuilder()
           .setColor(0x2b2d31)
-          .setDescription('🔎 Searching the wilds for **10 seconds**...'),
+          .setDescription(`🔎 Searching the wilds for **${searchSeconds} seconds**...`),
       ],
     });
 
@@ -211,10 +229,17 @@ module.exports = {
             return interaction.update({ embeds: [failEmbed], components: [] });
           }
 
+          const hasLunarBracelet =
+            String(latestUser?.equippedBracelet || '').toLowerCase() === 'lunar_bracelet' ||
+            String(latestUser?.equippedBracelet || '').toLowerCase() === 'lunar bracelet';
+          const isLunar = rollLunarMutation(hasLunarBracelet);
+
           const rolledBaseStats = rollDragonStats(
             dragon.rarity,
             talisman.luckBoost,
-            hitExoticPity
+            hitExoticPity,
+            0,
+            isLunar
           );
 
           const { dragon: savedDragon, isFirstTime, coinReward } = addDragonToUser(
@@ -223,6 +248,15 @@ module.exports = {
             rolledBaseStats,
             false
           );
+
+          if (isLunar) {
+            updateUser(userId, (u) => {
+              const target = u.dragons.find((d) => Number(d.id) === Number(savedDragon.id));
+              if (target) target.lunar = true;
+              return u;
+            });
+            savedDragon.lunar = true;
+          }
 
           const scaled = getScaledStats(savedDragon);
           const tpsPct = getDragonTpsPercentage(savedDragon);
@@ -268,6 +302,6 @@ module.exports = {
           .edit({ content: 'An error occurred while hunting.', embeds: [], components: [] })
           .catch(() => {});
       }
-    }, 10000);
+    }, searchSeconds * 1000);
   },
 };
