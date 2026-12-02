@@ -29,12 +29,32 @@ const STRICT_INTERACTION_MSG = 'You are not interacting this command';
 const GLOBAL_COMMAND_COOLDOWN_MS = 5000;
 const TESTER_HUNT_SECONDS = 2;
 const NORMAL_HUNT_SECONDS = 6;
+const PREFIX = '.';
 
 const STATS_EMOJIS = {
   ping: '📡',
   community: '🌐',
   bio: '📜',
 };
+
+const EGG_RARITY_ODDS = [
+  { rarity: 'COMMON', chance: 45 },
+  { rarity: 'RARE', chance: 20 },
+  { rarity: 'EPIC', chance: 13 },
+  { rarity: 'LEGENDARY', chance: 8 },
+  { rarity: 'MYTHIC', chance: 1.2 },
+];
+
+const EXEMPT_INTERACTION_IDS = new Set([
+  'trade_confirm',
+  'trade_cancel',
+  'welcome_guide',
+  'welcome_commands',
+  'duel_accept',
+  'duel_decline',
+  'battle_accept',
+  'battle_decline',
+]);
 
 const client = new Client({
   intents: [
@@ -45,11 +65,18 @@ const client = new Client({
 });
 
 client.commands = new Collection();
-const prefix = '.';
 let lastKnownPlayerCount = -1;
 
 const commandMessageOwners = new Map();
 const userCommandCooldowns = new Map();
+
+function makeAuthor(botClient, suffix = 'System') {
+  return {
+    name: `${botClient?.user?.username || 'Dragon Hunt'} • ${suffix}`,
+    iconURL: botClient?.user?.displayAvatarURL?.({ size: 128 }) || undefined,
+    url: null,
+  };
+}
 
 function getHuntSearchSeconds(userId) {
   try {
@@ -73,7 +100,7 @@ function trackCommandMessageOwner(sentMsg, ownerId) {
 }
 
 function getTotalPlayersCount() {
-  const possiblePaths = [
+  const paths = [
     path.join(__dirname, 'data', 'players.json'),
     path.join(__dirname, 'players.json'),
     path.join(__dirname, 'users.json'),
@@ -81,20 +108,17 @@ function getTotalPlayersCount() {
     path.join(__dirname, 'utils', 'users.json'),
   ];
 
-  for (const filePath of possiblePaths) {
-    if (fs.existsSync(filePath)) {
-      try {
-        const raw = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-        if (Array.isArray(raw)) return raw.length;
-        if (raw && typeof raw === 'object') {
-          if (raw.users && typeof raw.users === 'object') {
-            return Object.keys(raw.users).length;
-          }
-          return Object.keys(raw).length;
-        }
-      } catch (err) {
-        console.warn(`Could not read ${filePath}:`, err.message);
+  for (const filePath of paths) {
+    if (!fs.existsSync(filePath)) continue;
+    try {
+      const raw = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+      if (Array.isArray(raw)) return raw.length;
+      if (raw && typeof raw === 'object') {
+        const map = raw.users && typeof raw.users === 'object' ? raw.users : raw;
+        return Object.keys(map).length;
       }
+    } catch (err) {
+      console.warn(`Could not read ${filePath}:`, err.message);
     }
   }
   return 0;
@@ -118,14 +142,6 @@ async function updateBotPresence(force = false) {
     status: 'online',
   });
 }
-
-const EGG_RARITY_ODDS = [
-  { rarity: 'COMMON', chance: 45 },
-  { rarity: 'RARE', chance: 20 },
-  { rarity: 'EPIC', chance: 13 },
-  { rarity: 'LEGENDARY', chance: 8 },
-  { rarity: 'MYTHIC', chance: 1.2 },
-];
 
 function rollEggDragonSpecies() {
   const totalWeight = EGG_RARITY_ODDS.reduce((sum, item) => sum + item.chance, 0);
@@ -162,12 +178,14 @@ function advanceHatchingEggsOnEncounter(userId) {
         continue;
       }
 
-      const required = Math.max(1, Math.min(20, Number(egg.encountersRequired || randInt(1, 20))));
+      const required = Math.max(
+        1,
+        Math.min(20, Number(egg.encountersRequired || randInt(1, 20)))
+      );
       const nextProgress = Number(egg.encountersProgress || 0) + 1;
 
       if (nextProgress >= required) {
         const species = rollEggDragonSpecies();
-        const baseStats = rollDragonStats(species.rarity, 1, false);
         const id = Number(user.nextDragonId || 1);
         const created = {
           id,
@@ -181,7 +199,7 @@ function advanceHatchingEggsOnEncounter(userId) {
           rebirths: 0,
           level: 1,
           xp: 0,
-          baseStats,
+          baseStats: rollDragonStats(species.rarity, 1, false),
           basePower: randInt(1197, 23813),
           caughtAt: new Date().toLocaleString('en-US', {
             year: 'numeric',
@@ -193,9 +211,7 @@ function advanceHatchingEggsOnEncounter(userId) {
         };
 
         user.dragons.push(created);
-        if (!user.activeDragonId) {
-          user.activeDragonId = created.id;
-        }
+        if (!user.activeDragonId) user.activeDragonId = created.id;
         user.nextDragonId = id + 1;
         hatchedDragons.push(created);
       } else {
@@ -214,15 +230,16 @@ function advanceHatchingEggsOnEncounter(userId) {
   return hatchedDragons;
 }
 
-async function processPlayerProgression(message, userId, xpGain, isHuntEncounter = false) {
+async function processPlayerProgression(message, userId, xpGain, isHunt = false) {
   const levelUps = grantPlayerExp(userId, xpGain);
-  const hatchedDragons = isHuntEncounter ? advanceHatchingEggsOnEncounter(userId) : [];
+  const hatchedDragons = isHunt ? advanceHatchingEggsOnEncounter(userId) : [];
 
   await updateBotPresence(false).catch(() => {});
 
   for (const lu of levelUps) {
     const lvlEmbed = new EmbedBuilder()
       .setColor(0x2ecc71)
+      .setAuthor(makeAuthor(client, 'Progression'))
       .setTitle('🎉 Player Level Up!')
       .setDescription(
         `${message.author} reached **Player Level ${lu.newLevel}**!\n` +
@@ -234,9 +251,11 @@ async function processPlayerProgression(message, userId, xpGain, isHuntEncounter
   for (const dragon of hatchedDragons) {
     const hatchEmbed = new EmbedBuilder()
       .setColor(0xf1c40f)
+      .setAuthor(makeAuthor(client, 'Hatchery'))
       .setTitle(`${EGG_ICON} Dragon Egg Hatched!`)
       .setDescription(
-        `${message.author} hatched **${dragon.name}** ${dragon.icon} (\`#${dragon.id}\` • Lv.${dragon.level})!`
+        `${message.author} hatched **${dragon.name}** ${dragon.icon} ` +
+          `(\`#${dragon.id}\` • Lv.${dragon.level})!`
       );
     await message.channel.send({ embeds: [hatchEmbed] }).catch(() => {});
   }
@@ -245,7 +264,9 @@ async function processPlayerProgression(message, userId, xpGain, isHuntEncounter
 function levenshteinDistance(a = '', b = '') {
   const s = String(a).toLowerCase();
   const t = String(b).toLowerCase();
-  const dp = Array.from({ length: s.length + 1 }, () => new Array(t.length + 1).fill(0));
+  const dp = Array.from({ length: s.length + 1 }, () =>
+    new Array(t.length + 1).fill(0)
+  );
 
   for (let i = 0; i <= s.length; i += 1) dp[i][0] = i;
   for (let j = 0; j <= t.length; j += 1) dp[0][j] = j;
@@ -293,13 +314,13 @@ function findClosestCommandSuggestion(typedName) {
     }
   }
 
-  return best ? `${prefix}${best}` : null;
+  return best ? `${PREFIX}${best}` : null;
 }
 
 const commandsPath = path.join(__dirname, 'commands');
 if (fs.existsSync(commandsPath)) {
-  const commandFiles = fs.readdirSync(commandsPath).filter((file) => file.endsWith('.js'));
-  for (const file of commandFiles) {
+  const files = fs.readdirSync(commandsPath).filter((f) => f.endsWith('.js'));
+  for (const file of files) {
     try {
       const command = require(path.join(commandsPath, file));
       if (command && command.name && typeof command.execute === 'function') {
@@ -319,23 +340,9 @@ client.once('clientReady', async () => {
   }, 5 * 60 * 1000);
 });
 
-// Global Strict Interaction Guard (allows duel/trade/welcome buttons handled by their own collectors)
 client.on('interactionCreate', async (interaction) => {
   if (!interaction.isMessageComponent()) return;
-
-  const exemptIds = new Set([
-    'trade_confirm',
-    'trade_cancel',
-    'welcome_guide',
-    'welcome_commands',
-    'duel_accept',
-    'duel_decline',
-    'battle_accept',
-    'battle_decline',
-  ]);
-  if (exemptIds.has(interaction.customId)) {
-    return;
-  }
+  if (EXEMPT_INTERACTION_IDS.has(interaction.customId)) return;
 
   const msgId = interaction.message?.id;
   if (!msgId || !commandMessageOwners.has(msgId)) return;
@@ -343,10 +350,7 @@ client.on('interactionCreate', async (interaction) => {
   const expectedOwnerId = commandMessageOwners.get(msgId);
   if (String(interaction.user.id) !== expectedOwnerId) {
     return interaction
-      .reply({
-        content: STRICT_INTERACTION_MSG,
-        ephemeral: true,
-      })
+      .reply({ content: STRICT_INTERACTION_MSG, ephemeral: true })
       .catch(() => {});
   }
 });
@@ -368,18 +372,18 @@ client.on('guildCreate', async (guild) => {
 
     if (!channel) return;
 
-    const huntSecs = NORMAL_HUNT_SECONDS;
     const welcomeEmbed = new EmbedBuilder()
       .setColor(0x9b59b6)
+      .setAuthor(makeAuthor(client, 'Welcome'))
       .setTitle(`A Rift Has Opened! ${client.user.username} Has Arrived`)
       .setDescription(
-        `Track wild dragons across the wilds, seal them with **Talismans**, level up your squad, and battle rival tamers!\n\n` +
+        `Track wild dragons, seal them with **Talismans**, and battle rival tamers!\n\n` +
           `**How to Start:**\n` +
-          `1️⃣ Type \`.dragonhunt\` or \`.dh\` to search for ${huntSecs} seconds.\n` +
-          `2️⃣ Check \`.collection\` and \`.dragon <id>\` to view profiles, feed treats, or check stats.\n` +
-          `3️⃣ Set your squad with \`.team\` and explore \`.journey\` or \`.battle\`.`
+          `1️⃣ Type \`.dragonhunt\` or \`.dh\` to search for ${NORMAL_HUNT_SECONDS}s.\n` +
+          `2️⃣ Check \`.collection\` and \`.dragon <id>\` to inspect or feed.\n` +
+          `3️⃣ Set your squad with \`.team\` and try \`.journey\` or \`.battle\`.`
       )
-      .setFooter({ text: `Prefix: . | Type .help or .about to get started` });
+      .setFooter({ text: 'Prefix: . • Type .help or .about to begin' });
 
     const row = new ActionRowBuilder().addComponents(
       new ButtonBuilder()
@@ -393,24 +397,24 @@ client.on('guildCreate', async (guild) => {
     );
 
     const msg = await channel.send({ embeds: [welcomeEmbed], components: [row] });
-
     const collector = msg.createMessageComponentCollector({ time: 300000 });
+
     collector.on('collect', async (interaction) => {
       if (interaction.customId === 'welcome_guide') {
         await interaction.reply({
           content:
             `**How to Play:**\n` +
-            `• **Hunt (\`.dh\`):** Search for ${huntSecs} seconds to find a Wild Dragon, a Lost Treasure (\`.pickup\`), or nothing.\n` +
-            `• **Train (\`.dragon <id>\`):** Feed food to level up (Max Lv. 50) and boost HP/ATK/DEF by +5% per level (SPD stays untouched).\n` +
-            `• **Battle (\`.team\`, \`.journey\`, \`.battle\`):** Build a 3-dragon team to clear realms or duel players.`,
+            `• **Hunt (\`.dh\`):** Search for ${NORMAL_HUNT_SECONDS}s for a dragon or treasure.\n` +
+            `• **Train (\`.dragon <id>\`):** Feed up to Lv. 50 (+5% HP/ATK/DEF per level).\n` +
+            `• **Battle:** Build a 3-dragon \`.team\` for \`.journey\` or \`.battle\`.`,
           ephemeral: true,
         });
       } else if (interaction.customId === 'welcome_commands') {
         await interaction.reply({
           content:
             `**Commands:**\n` +
-            `• **Hunt:** \`.dragonhunt\` (\`.dh\`), \`.pickup\`, \`.collection\`, \`.dragon\`, \`.dragonrelease\` (\`.dr\`)\n` +
-            `• **Shop:** \`.balance\` (\`.bal\`), \`.shop\`, \`.buy\`, \`.inventory\` (\`.inv\`)\n` +
+            `• **Hunt:** \`.dh\`, \`.pickup\`, \`.collection\`, \`.dragon\`, \`.dr\`\n` +
+            `• **Shop:** \`.bal\`, \`.shop\`, \`.buy\`, \`.inv\`, \`.trade\`\n` +
             `• **Battle & Info:** \`.team\`, \`.journey\`, \`.battle\`, \`.profile\`, \`.about\`, \`.help\``,
           ephemeral: true,
         });
@@ -429,13 +433,14 @@ client.on('messageCreate', async (message) => {
   if (message.author.bot) return;
 
   const isOwner = String(message.author.id) === OWNER_ID;
-  const isCommand = message.content.startsWith(prefix) && !message.content.startsWith('..');
+  const isCommand =
+    message.content.startsWith(PREFIX) && !message.content.startsWith('..');
 
   const maintenance = getBotMaintenance();
   if (maintenance.disabled && !isOwner) {
     if (isCommand) {
-      return message
-        .reply(`🔧 **Maintenance Mode:** ${maintenance.reason}`)
+      await message.channel
+        .send(`🔧 **Maintenance Mode:** ${maintenance.reason}`)
         .catch(() => {});
     }
     return;
@@ -448,9 +453,11 @@ client.on('messageCreate', async (message) => {
         const untilText = banCheck.ban.permanent
           ? 'Permanent'
           : `Until <t:${Math.floor(Number(banCheck.ban.expiresAt) / 1000)}:R>`;
-        return message
-          .reply(
-            `⛔ You are banned from using this bot.\n• **Duration:** ${untilText}\n• **Reason:** ${banCheck.ban.reason}`
+        await message.channel
+          .send(
+            `⛔ ${message.author} is banned from using this bot.\n` +
+              `• **Duration:** ${untilText}\n` +
+              `• **Reason:** ${banCheck.ban.reason}`
           )
           .catch(() => {});
       }
@@ -459,18 +466,25 @@ client.on('messageCreate', async (message) => {
   }
 
   if (!isCommand) {
-    await processPlayerProgression(message, message.author.id, randInt(10, 20), false).catch(() => {});
+    await processPlayerProgression(message, message.author.id, randInt(10, 20), false)
+      .catch(() => {});
     const questRes = recordQuestAction(message.author.id, 'chat', 1);
     if (questRes.newlyCompleted.length > 0) {
-      const totalReward = questRes.newlyCompleted.reduce((sum, q) => sum + Number(q.reward || 0), 0);
+      const totalReward = questRes.newlyCompleted.reduce(
+        (sum, q) => sum + Number(q.reward || 0),
+        0
+      );
       updateUser(message.author.id, (u) => {
         u.eventCoins = Number(u.eventCoins || 0) + totalReward;
         return u;
       });
-      const titles = questRes.newlyCompleted.map((q) => `\`#${q.index}\` ${q.label}`).join(', ');
+      const titles = questRes.newlyCompleted
+        .map((q) => `\`#${q.index}\` ${q.label}`)
+        .join(', ');
       await message.channel
         .send(
-          `🎄 ${message.author} completed daily event quest(s): ${titles} and earned **+${totalReward}** ${EVENT_COIN_ICON}!`
+          `🎄 ${message.author} completed daily event quest(s): ${titles} ` +
+            `and earned **+${totalReward}** ${EVENT_COIN_ICON}!`
         )
         .catch(() => {});
     }
@@ -484,21 +498,22 @@ client.on('messageCreate', async (message) => {
     const elapsed = now - lastUsedAt;
 
     if (elapsed < GLOBAL_COMMAND_COOLDOWN_MS) {
-      const remainingSec = ((GLOBAL_COMMAND_COOLDOWN_MS - elapsed) / 1000).toFixed(1);
-      return message
-        .reply(`⏳ Slow down! Please wait **${remainingSec}s** before using another command.`)
+      const rem = ((GLOBAL_COMMAND_COOLDOWN_MS - elapsed) / 1000).toFixed(1);
+      await message.channel
+        .send(`⏳ ${message.author}, wait **${rem}s** before using another command.`)
         .catch(() => {});
+      return;
     }
 
     userCommandCooldowns.set(uid, now);
   }
 
-  const args = message.content.slice(prefix.length).trim().split(/ +/);
+  const args = message.content.slice(PREFIX.length).trim().split(/ +/);
   const commandName = args.shift()?.toLowerCase();
   if (!commandName) return;
 
   if (['ping', 'botinfo'].includes(commandName)) {
-    const sent = await message.reply('Checking bot status...').catch(() => null);
+    const sent = await message.channel.send('Checking bot status...').catch(() => null);
     if (!sent) return;
 
     const roundtripPing = Math.max(0, sent.createdTimestamp - message.createdTimestamp);
@@ -510,10 +525,11 @@ client.on('messageCreate', async (message) => {
     const botBio =
       app?.description && app.description.trim().length > 0
         ? app.description.trim()
-        : 'Hunt wild dragons, seal them with talismans, level up your squad, and trade with other players.';
+        : 'Hunt wild dragons, seal them with talismans, level up your squad, and trade.';
 
     const statsEmbed = new EmbedBuilder()
       .setColor(0x5865f2)
+      .setAuthor(makeAuthor(client, 'Bot Status'))
       .setTitle(`${client.user.username} — BOT STATUS`)
       .setThumbnail(client.user.displayAvatarURL())
       .setDescription(`${STATS_EMOJIS.bio} **Bio:**\n${botBio}`)
@@ -525,7 +541,9 @@ client.on('messageCreate', async (message) => {
         },
         {
           name: `${STATS_EMOJIS.community} Bot Stats`,
-          value: `**Users:** \`${totalPlayers.toLocaleString()}\`\n**Servers:** \`${serverCount.toLocaleString()}\``,
+          value:
+            `**Users:** \`${totalPlayers.toLocaleString()}\`\n` +
+            `**Servers:** \`${serverCount.toLocaleString()}\``,
           inline: true,
         }
       )
@@ -538,12 +556,16 @@ client.on('messageCreate', async (message) => {
 
   const command =
     client.commands.get(commandName) ||
-    client.commands.find((cmd) => Array.isArray(cmd.aliases) && cmd.aliases.includes(commandName));
+    client.commands.find(
+      (cmd) => Array.isArray(cmd.aliases) && cmd.aliases.includes(commandName)
+    );
 
   if (!command) {
     const suggestion = findClosestCommandSuggestion(commandName);
     if (suggestion) {
-      return message.reply(`Oops! Do you mean \`${suggestion}\`?`).catch(() => {});
+      await message.channel
+        .send(`Oops! Do you mean \`${suggestion}\`?`)
+        .catch(() => {});
     }
     return;
   }
@@ -552,27 +574,30 @@ client.on('messageCreate', async (message) => {
   const originalReply = message.reply.bind(message);
   const originalSend = message.channel.send.bind(message.channel);
 
-  message.reply = async (...replyArgs) => {
-    const sent = await originalReply(...replyArgs);
-    trackCommandMessageOwner(sent, authorId);
-    return sent;
-  };
-
-  message.channel.send = async (...sendArgs) => {
+  const sendAndTrack = async (...sendArgs) => {
     const sent = await originalSend(...sendArgs);
     trackCommandMessageOwner(sent, authorId);
     return sent;
   };
 
+  message.reply = sendAndTrack;
+  message.channel.send = sendAndTrack;
+
   try {
     await command.execute(message, args, client);
     const isHuntCommand =
       command.name === 'dragonhunt' || ['dh', 'hunt'].includes(commandName);
-    await processPlayerProgression(message, message.author.id, randInt(15, 25), isHuntCommand).catch(() => {});
+    await processPlayerProgression(
+      message,
+      message.author.id,
+      randInt(15, 25),
+      isHuntCommand
+    ).catch(() => {});
   } catch (error) {
     console.error(`Error in ${commandName}:`, error);
-    originalReply('Something went wrong while running that command.').catch(() => {});
+    await originalSend('Something went wrong while running that command.').catch(() => {});
   } finally {
+    message.reply = originalReply;
     message.channel.send = originalSend;
   }
 });
