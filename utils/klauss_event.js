@@ -69,21 +69,28 @@ const QUEST_POOL = [
   { key: 'hunt_3', label: 'Hunt dragons 3 times (`.dh`)', type: 'hunt', target: 3 },
   { key: 'hunt_6', label: 'Hunt dragons 6 times (`.dh`)', type: 'hunt', target: 6 },
   { key: 'hunt_10', label: 'Hunt dragons 10 times (`.dh`)', type: 'hunt', target: 10 },
+  { key: 'hunt_15', label: 'Hunt dragons 15 times (`.dh`)', type: 'hunt', target: 15 },
   { key: 'catch_1', label: 'Seal/Catch 1 dragon', type: 'catch', target: 1 },
   { key: 'catch_3', label: 'Seal/Catch 3 dragons', type: 'catch', target: 3 },
   { key: 'catch_5', label: 'Seal/Catch 5 dragons', type: 'catch', target: 5 },
+  { key: 'catch_8', label: 'Seal/Catch 8 dragons', type: 'catch', target: 8 },
   { key: 'battle_1', label: 'Win 1 player battle', type: 'battle_win', target: 1 },
   { key: 'battle_2', label: 'Win 2 player battles', type: 'battle_win', target: 2 },
   { key: 'battle_3', label: 'Win 3 player battles', type: 'battle_win', target: 3 },
+  { key: 'battle_5', label: 'Win 5 player battles', type: 'battle_win', target: 5 },
   { key: 'chat_10', label: 'Send 10 chat messages', type: 'chat', target: 10 },
-  { key: 'chat_25', label: 'Send 25 chat messages', type: 'chat', target: 25 },
+  { key: 'chat_20', label: 'Send 20 chat messages', type: 'chat', target: 20 },
+  { key: 'chat_35', label: 'Send 35 chat messages', type: 'chat', target: 35 },
   { key: 'feed_2', label: 'Feed dragons 2 times', type: 'feed', target: 2 },
   { key: 'feed_5', label: 'Feed dragons 5 times', type: 'feed', target: 5 },
+  { key: 'feed_8', label: 'Feed dragons 8 times', type: 'feed', target: 8 },
   { key: 'shop_1', label: 'Buy 1 item from Event Shop', type: 'event_buy', target: 1 },
+  { key: 'shop_2', label: 'Buy 2 items from Event Shop', type: 'event_buy', target: 2 },
   { key: 'equip_1', label: 'Equip a bracelet with `.use`', type: 'equip_bracelet', target: 1 },
   { key: 'catch_rare_1', label: 'Seal a Rare or higher dragon', type: 'catch_high', target: 1 },
+  { key: 'catch_rare_2', label: 'Seal 2 Rare or higher dragons', type: 'catch_high', target: 2 },
   { key: 'catch_epic_1', label: 'Seal an Epic or higher dragon', type: 'catch_epic', target: 1 },
-  { key: 'hunt_15', label: 'Hunt dragons 15 times (`.dh`)', type: 'hunt', target: 15 },
+  { key: 'catch_epic_2', label: 'Seal 2 Epic or higher dragons', type: 'catch_epic', target: 2 },
 ];
 
 // Deterministic daily 9:00 AM PH Time reset key
@@ -115,8 +122,9 @@ function seededRandom(seedStr) {
   };
 }
 
-function generateDailyQuestsForCycle(cycleKey) {
-  const rng = seededRandom(`klauss_${cycleKey}`);
+// Unique quest set per user + per 9:00 AM PH cycle
+function generateDailyQuestsForUser(cycleKey, userId) {
+  const rng = seededRandom(`klauss_${cycleKey}_user_${String(userId)}`);
   const copy = [...QUEST_POOL];
   for (let i = copy.length - 1; i > 0; i -= 1) {
     const j = Math.floor(rng() * (i + 1));
@@ -146,8 +154,7 @@ function createDefaultEventState(nowMs = Date.now()) {
     startedAt: nowMs,
     endsAt: nowMs + EVENT_DURATION_DAYS * 24 * 60 * 60 * 1000,
     questCycleKey: cycleKey,
-    dailyQuests: generateDailyQuestsForCycle(cycleKey),
-    userQuestProgress: {}, // { [userId]: { cycleKey, progress: { [idx]: count }, claimed: { [idx]: true } } }
+    userQuestProgress: {}, // { [userId]: { cycleKey, quests: [...], progress: { [idx]: count }, claimed: { [idx]: true } } }
   };
 }
 
@@ -175,16 +182,13 @@ function loadEventState() {
     state = createDefaultEventState(nowMs);
   }
 
-  // Check expiration
   if (state.active && Number(state.endsAt || 0) > 0 && nowMs >= Number(state.endsAt)) {
     state.active = false;
   }
 
-  // Daily 9:00 AM PH Time quest rotation
   const currentCycle = getCurrentQuestCycleKey(nowMs);
-  if (state.questCycleKey !== currentCycle || !Array.isArray(state.dailyQuests) || state.dailyQuests.length !== 15) {
+  if (state.questCycleKey !== currentCycle) {
     state.questCycleKey = currentCycle;
-    state.dailyQuests = generateDailyQuestsForCycle(currentCycle);
     state.userQuestProgress = {};
   }
 
@@ -194,6 +198,24 @@ function loadEventState() {
 
   fs.writeFileSync(eventFilePath, JSON.stringify(state, null, 2));
   return state;
+}
+
+function ensureUserQuestEntry(state, userId) {
+  const uid = String(userId);
+  const currentCycle = state.questCycleKey;
+  let entry = state.userQuestProgress[uid];
+
+  if (!entry || entry.cycleKey !== currentCycle || !Array.isArray(entry.quests) || entry.quests.length !== 15) {
+    entry = {
+      cycleKey: currentCycle,
+      quests: generateDailyQuestsForUser(currentCycle, uid),
+      progress: {},
+      claimed: {},
+    };
+    state.userQuestProgress[uid] = entry;
+  }
+
+  return entry;
 }
 
 function saveEventState(state) {
@@ -241,14 +263,10 @@ function setEventActive(active) {
 
 function getUserQuestsView(userId) {
   const st = loadEventState();
-  const uid = String(userId);
-  const entry = st.userQuestProgress[uid] || {
-    cycleKey: st.questCycleKey,
-    progress: {},
-    claimed: {},
-  };
+  const entry = ensureUserQuestEntry(st, userId);
+  saveEventState(st);
 
-  const quests = (st.dailyQuests || []).map((q) => {
+  const quests = entry.quests.map((q) => {
     const current = Math.min(q.target, Number(entry.progress?.[q.index] || 0));
     const claimed = Boolean(entry.claimed?.[q.index]);
     const completed = current >= q.target;
@@ -272,22 +290,13 @@ function getUserQuestsView(userId) {
 function recordQuestAction(userId, actionType, amount = 1) {
   const st = loadEventState();
   if (!st.active || Number(st.endsAt || 0) <= Date.now()) {
-    return { completedQuests: [] };
+    return { newlyCompleted: [] };
   }
 
-  const uid = String(userId);
-  if (!st.userQuestProgress[uid] || st.userQuestProgress[uid].cycleKey !== st.questCycleKey) {
-    st.userQuestProgress[uid] = {
-      cycleKey: st.questCycleKey,
-      progress: {},
-      claimed: {},
-    };
-  }
-
-  const entry = st.userQuestProgress[uid];
+  const entry = ensureUserQuestEntry(st, userId);
   const newlyCompleted = [];
 
-  for (const q of st.dailyQuests || []) {
+  for (const q of entry.quests || []) {
     if (q.type !== actionType) continue;
     if (entry.claimed[q.index]) continue;
 
