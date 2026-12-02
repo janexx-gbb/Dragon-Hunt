@@ -1,4 +1,9 @@
-const { EmbedBuilder } = require('discord.js');
+const {
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  EmbedBuilder,
+} = require('discord.js');
 const {
   getUser,
   updateUser,
@@ -26,6 +31,29 @@ const {
 } = require('../utils/klauss_event');
 
 const OWNER_ID = '577718126611791872';
+
+const ADMIN_RARITY_WEIGHT = {
+  GOD: 6,
+  EVENT: 5,
+  MYTHIC: 4,
+  LEGENDARY: 3,
+  EPIC: 2,
+  RARE: 1,
+  COMMON: 0,
+};
+
+const ADMIN_RARITY_FILTERS = [
+  'ALL',
+  'GOD',
+  'EVENT',
+  'MYTHIC',
+  'LEGENDARY',
+  'EPIC',
+  'RARE',
+  'COMMON',
+];
+
+const ADMIN_SORT_MODES = ['rarity', 'id', 'alpha'];
 
 function isAuthorizedAdmin(message) {
   return String(message.author.id) === OWNER_ID;
@@ -131,12 +159,52 @@ async function resolveTargetPlayer(message, rawToken) {
   return null;
 }
 
-function buildDragonCatalogEmbed(page = 1) {
+function getAdminFilterLabel(key) {
+  const map = {
+    ALL: 'All',
+    GOD: 'God',
+    EVENT: 'Event',
+    MYTHIC: 'Mythic',
+    LEGENDARY: 'Legendary',
+    EPIC: 'Epic',
+    RARE: 'Rare',
+    COMMON: 'Common',
+  };
+  return map[key] || 'All';
+}
+
+function getAdminSortLabel(mode) {
+  if (mode === 'alpha') return 'A-Z';
+  if (mode === 'id') return 'ID';
+  return 'Rarity';
+}
+
+function buildDragonCatalogView(page = 1, filterKey = 'ALL', sortMode = 'rarity') {
+  const filtered =
+    !filterKey || filterKey === 'ALL'
+      ? [...DRAGONS]
+      : DRAGONS.filter((d) => String(d.rarity || 'COMMON').toUpperCase() === filterKey);
+
+  if (sortMode === 'alpha') {
+    filtered.sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+  } else if (sortMode === 'id') {
+    filtered.sort((a, b) => String(a.id || '').localeCompare(String(b.id || '')));
+  } else {
+    filtered.sort((a, b) => {
+      const rw = (ADMIN_RARITY_WEIGHT[b?.rarity] ?? -1) - (ADMIN_RARITY_WEIGHT[a?.rarity] ?? -1);
+      if (rw !== 0) return rw;
+      return String(a?.name || '').localeCompare(String(b?.name || ''));
+    });
+  }
+
   const perPage = 15;
-  const totalPages = Math.max(1, Math.ceil(DRAGONS.length / perPage));
+  const totalPages = Math.max(1, Math.ceil(filtered.length / perPage));
   const safePage = Math.max(1, Math.min(totalPages, page));
   const start = (safePage - 1) * perPage;
-  const slice = DRAGONS.slice(start, start + perPage);
+  const slice = filtered.slice(start, start + perPage);
+
+  const filterLabel = getAdminFilterLabel(filterKey);
+  const sortLabel = getAdminSortLabel(sortMode);
 
   const lines =
     slice.length > 0
@@ -144,15 +212,41 @@ function buildDragonCatalogEmbed(page = 1) {
           const rIcon = RARITIES[d.rarity]?.icon || '';
           return `\`ID: ${d.id}\` ${d.icon} **${d.name}** ${rIcon}`;
         })
-      : ['No dragon species found in `data/dragons.js`.'];
+      : [`No dragon species found for filter **${filterLabel}**.`];
 
-  return new EmbedBuilder()
+  const embed = new EmbedBuilder()
     .setColor(0x5865f2)
     .setTitle('🐉 DRAGON ID LIST')
-    .setDescription(lines.join('\n'))
+    .setDescription(
+      `Total: **${filtered.length}** | Filter: **${filterLabel}** | Order: **${sortLabel}**\n\n` +
+        lines.join('\n')
+    )
     .setFooter({
       text: `Page ${safePage}/${totalPages} • Usage: .admin givedragon <username|7-digit-id> <dragon-id>`,
     });
+
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId('adm_gd_prev')
+      .setLabel('Prev')
+      .setStyle(ButtonStyle.Secondary)
+      .setDisabled(safePage <= 1),
+    new ButtonBuilder()
+      .setCustomId('adm_gd_next')
+      .setLabel('Next')
+      .setStyle(ButtonStyle.Secondary)
+      .setDisabled(safePage >= totalPages),
+    new ButtonBuilder()
+      .setCustomId('adm_gd_filter')
+      .setLabel(`Filter: ${filterLabel}`)
+      .setStyle(ButtonStyle.Success),
+    new ButtonBuilder()
+      .setCustomId('adm_gd_sort')
+      .setLabel(`Order: ${sortLabel}`)
+      .setStyle(ButtonStyle.Primary)
+  );
+
+  return { embed, row, page: safePage, totalPages };
 }
 
 function findDragonSpecies(query) {
@@ -170,7 +264,8 @@ function findDragonSpecies(query) {
 module.exports = {
   name: 'admin',
   aliases: ['adm', 'mod'],
-  description: 'Bot owner commands for managing players, dragons, economy, points, bans, tester mode, events, and maintenance',
+  description:
+    'Bot owner commands for managing players, dragons, economy, points, bans, tester mode, events, and maintenance',
   async execute(message, args) {
     if (!isAuthorizedAdmin(message)) {
       return message.reply('❌ Only the bot owner can use this command.');
@@ -214,7 +309,9 @@ module.exports = {
       if (action === 'setduration' || action === 'duration') {
         const parsed = parseDurationMs(args[2]);
         if (!parsed || parsed.permanent) {
-          return message.reply('❌ Usage: `.admin event setduration <duration>` (e.g., `25d`, `12h`, `30m`).');
+          return message.reply(
+            '❌ Usage: `.admin event setduration <duration>` (e.g., `25d`, `12h`, `30m`).'
+          );
         }
         const st = setEventDurationFromNow(parsed.ms, true);
         const expUnix = Math.floor(Number(st.endsAt) / 1000);
@@ -226,7 +323,9 @@ module.exports = {
       if (action === 'addduration' || action === 'extend') {
         const parsed = parseDurationMs(args[2]);
         if (!parsed || parsed.permanent) {
-          return message.reply('❌ Usage: `.admin event addduration <duration>` (e.g., `5d`, `6h`).');
+          return message.reply(
+            '❌ Usage: `.admin event addduration <duration>` (e.g., `5d`, `6h`).'
+          );
         }
         const st = addEventDuration(parsed.ms);
         const expUnix = Math.floor(Number(st.endsAt) / 1000);
@@ -260,12 +359,16 @@ module.exports = {
     if (sub === 'add' || sub === 'remove') {
       const feature = String(args[1] || '').toLowerCase();
       if (feature !== 'testermode' && feature !== 'tester') {
-        return message.reply('❌ Usage: `.admin add testermode <user|7-digit-id>` or `.admin remove testermode <user|7-digit-id>`');
+        return message.reply(
+          '❌ Usage: `.admin add testermode <user|7-digit-id>` or `.admin remove testermode <user|7-digit-id>`'
+        );
       }
 
       const target = await resolveTargetPlayer(message, args[2]);
       if (!target) {
-        return message.reply(`❌ Usage: \`.admin ${sub} testermode <username|7-digit-id>\``);
+        return message.reply(
+          `❌ Usage: \`.admin ${sub} testermode <username|7-digit-id>\``
+        );
       }
 
       if (sub === 'add') {
@@ -302,11 +405,54 @@ module.exports = {
       const dragonArg = args.slice(2).join(' ').trim();
 
       if (!targetArg || !dragonArg) {
-        const pageNum =
+        let currentPage =
           /^\d+$/.test(String(targetArg || '')) && Number(targetArg) <= 20
             ? Number(targetArg)
             : 1;
-        return message.reply({ embeds: [buildDragonCatalogEmbed(pageNum)] });
+        let currentFilter = 'ALL';
+        let currentSort = 'rarity';
+
+        let currentView = buildDragonCatalogView(currentPage, currentFilter, currentSort);
+        currentPage = currentView.page;
+
+        const pickerMsg = await message.reply({
+          embeds: [currentView.embed],
+          components: [currentView.row],
+        });
+
+        const collector = pickerMsg.createMessageComponentCollector({
+          filter: (i) => i.user.id === message.author.id,
+          time: 90000,
+        });
+
+        collector.on('collect', async (interaction) => {
+          if (interaction.customId === 'adm_gd_prev' && currentPage > 1) {
+            currentPage -= 1;
+          } else if (interaction.customId === 'adm_gd_next' && currentPage < currentView.totalPages) {
+            currentPage += 1;
+          } else if (interaction.customId === 'adm_gd_filter') {
+            const idx = ADMIN_RARITY_FILTERS.indexOf(currentFilter);
+            currentFilter = ADMIN_RARITY_FILTERS[(idx + 1) % ADMIN_RARITY_FILTERS.length];
+            currentPage = 1;
+          } else if (interaction.customId === 'adm_gd_sort') {
+            const idx = ADMIN_SORT_MODES.indexOf(currentSort);
+            currentSort = ADMIN_SORT_MODES[(idx + 1) % ADMIN_SORT_MODES.length];
+            currentPage = 1;
+          }
+
+          currentView = buildDragonCatalogView(currentPage, currentFilter, currentSort);
+          currentPage = currentView.page;
+
+          await interaction.update({
+            embeds: [currentView.embed],
+            components: [currentView.row],
+          });
+        });
+
+        collector.on('end', () => {
+          pickerMsg.edit({ components: [] }).catch(() => {});
+        });
+        return;
       }
 
       const target = await resolveTargetPlayer(message, targetArg);
@@ -318,10 +464,14 @@ module.exports = {
 
       const species = findDragonSpecies(dragonArg);
       if (!species) {
-        const catalogEmbed = buildDragonCatalogEmbed(1).setTitle(
+        const catalogView = buildDragonCatalogView(1, 'ALL', 'rarity');
+        catalogView.embed.setTitle(
           `❌ Dragon "${dragonArg}" not found — Available Dragon IDs:`
         );
-        return message.reply({ embeds: [catalogEmbed] });
+        return message.reply({
+          embeds: [catalogView.embed],
+          components: [catalogView.row],
+        });
       }
 
       const isBetaSpecies = String(species.id) === 'beta_dragon' || Boolean(species.hasBetaBadge);
@@ -351,7 +501,9 @@ module.exports = {
 
       const amount = Math.floor(Number(args[2]));
       if (!Number.isFinite(amount) || amount === 0) {
-        return message.reply('❌ Please enter a valid non-zero coin amount (e.g., `5000` or `-1000`).');
+        return message.reply(
+          '❌ Please enter a valid non-zero coin amount (e.g., `5000` or `-1000`).'
+        );
       }
 
       const updated = updateUser(target.discordId, (u) => {
@@ -359,7 +511,8 @@ module.exports = {
         return u;
       });
 
-      const actionLabel = amount > 0 ? `Added **+${amount.toLocaleString()}**` : `Deducted **${amount.toLocaleString()}**`;
+      const actionLabel =
+        amount > 0 ? `Added **+${amount.toLocaleString()}**` : `Deducted **${amount.toLocaleString()}**`;
       return message.reply(
         `🪙 ${actionLabel} Dragon Coins for **${target.displayName}** (\`User ID: ${updated.userCode}\`). New Balance: **${updated.coins.toLocaleString()}**.`
       );
@@ -374,7 +527,9 @@ module.exports = {
 
       const amount = Math.floor(Number(args[2]));
       if (!Number.isFinite(amount) || amount === 0) {
-        return message.reply('❌ Please enter a valid non-zero shard amount (e.g., `250` or `-50`).');
+        return message.reply(
+          '❌ Please enter a valid non-zero shard amount (e.g., `250` or `-50`).'
+        );
       }
 
       const updated = updateUser(target.discordId, (u) => {
@@ -382,7 +537,8 @@ module.exports = {
         return u;
       });
 
-      const actionLabel = amount > 0 ? `Added **+${amount.toLocaleString()}**` : `Deducted **${amount.toLocaleString()}**`;
+      const actionLabel =
+        amount > 0 ? `Added **+${amount.toLocaleString()}**` : `Deducted **${amount.toLocaleString()}**`;
       return message.reply(
         `💎 ${actionLabel} Shards for **${target.displayName}** (\`User ID: ${updated.userCode}\`). New Balance: **${updated.dust.toLocaleString()}**.`
       );
@@ -397,7 +553,9 @@ module.exports = {
 
       const pointsVal = Math.floor(Number(args[2]));
       if (!Number.isFinite(pointsVal) || pointsVal < 0) {
-        return message.reply('❌ Please enter a valid non-negative points value (e.g., `0`, `1200`, `7000`).');
+        return message.reply(
+          '❌ Please enter a valid non-negative points value (e.g., `0`, `1200`, `7000`).'
+        );
       }
 
       const updated = updateUser(target.discordId, (u) => {
@@ -433,7 +591,9 @@ module.exports = {
     if (sub === 'ban') {
       const target = await resolveTargetPlayer(message, args[1]);
       if (!target) {
-        return message.reply('❌ Usage: `.admin ban <username|7-digit-id> <duration|perm> [reason]`');
+        return message.reply(
+          '❌ Usage: `.admin ban <username|7-digit-id> <duration|perm> [reason]`'
+        );
       }
 
       const parsedDuration = parseDurationMs(args[2]);
@@ -486,7 +646,9 @@ module.exports = {
 
     // 8. .admin disable [reason]
     if (sub === 'disable') {
-      const reason = args.slice(1).join(' ').trim() || 'Bot is currently under maintenance. Please try again later.';
+      const reason =
+        args.slice(1).join(' ').trim() ||
+        'Bot is currently under maintenance. Please try again later.';
       const state = setBotMaintenance(true, reason);
 
       return message.reply(
@@ -517,6 +679,8 @@ module.exports = {
       );
     }
 
-    return message.reply('❌ Unknown admin subcommand. Type `.admin` to view the command list.');
+    return message.reply(
+      '❌ Unknown admin subcommand. Type `.admin` to view the command list.'
+    );
   },
 };
