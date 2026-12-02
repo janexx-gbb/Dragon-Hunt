@@ -11,6 +11,8 @@ const DP_BASE_RANGES = {
   EPIC: { min: 3416, max: 4101, levelRate: 0.30 },
   LEGENDARY: { min: 5381, max: 7282, levelRate: 0.50 },
   MYTHIC: { min: 15271, max: 23813, levelRate: 0.75 },
+  GOD: { min: 30542, max: 47626, levelRate: 1.00 },
+  EVENT: { min: 15271, max: 25000, levelRate: 0.75 },
 };
 
 const RANK_TIERS = [
@@ -232,6 +234,7 @@ function buildTesterDragonsRoster(existingDragons = []) {
     const rarityKey = RARITIES[species.rarity] ? species.rarity : 'COMMON';
     const dpCfg = getDpRangeForRarity(rarityKey);
     const prev = bySpecies.get(String(species.id));
+    const isBetaSpecies = String(species.id) === 'beta_dragon' || Boolean(species.hasBetaBadge);
 
     return {
       ...(prev || {}),
@@ -241,6 +244,8 @@ function buildTesterDragonsRoster(existingDragons = []) {
       icon: species.icon,
       rarity: rarityKey,
       shiny: true,
+      lunar: Boolean(prev?.lunar),
+      betaBadge: isBetaSpecies || Boolean(prev?.betaBadge),
       rebirths: MAX_DRAGON_REBIRTHS,
       level: MAX_DRAGON_LEVEL,
       xp: 0,
@@ -255,6 +260,10 @@ function createSnapshotForBackup(userObj) {
     JSON.stringify({
       coins: userObj.coins,
       dust: userObj.dust,
+      eventCoins: userObj.eventCoins,
+      betaDragonClaimed: userObj.betaDragonClaimed,
+      bracelets: userObj.bracelets,
+      equippedBracelet: userObj.equippedBracelet,
       exoticPity: userObj.exoticPity,
       playerLevel: userObj.playerLevel,
       playerXp: userObj.playerXp,
@@ -323,6 +332,8 @@ function normalizeUserRecord(raw = {}, existingDb = null, userId = null) {
             ? d.basePower
             : randInt(dpInfo.min, dpInfo.max);
 
+        const isBetaDragon = String(d.speciesId || '') === 'beta_dragon' || Boolean(d.betaBadge);
+
         return {
           ...d,
           id: Number(d.id || idx + 1),
@@ -330,7 +341,9 @@ function normalizeUserRecord(raw = {}, existingDb = null, userId = null) {
           name: d.name || 'Maiden',
           icon: d.icon || '<a:MaidenDragon:1576849741134823545>',
           rarity: rarityKey,
-          shiny: Boolean(d.shiny),
+          shiny: isBetaDragon ? true : Boolean(d.shiny),
+          lunar: Boolean(d.lunar),
+          betaBadge: isBetaDragon,
           rebirths,
           level,
           xp: Math.max(0, Number(d.xp || 0)),
@@ -344,11 +357,28 @@ function normalizeUserRecord(raw = {}, existingDb = null, userId = null) {
       ? u.activeDragonId
       : normalizedDragons[0]?.id || null;
 
+  const normalizedBracelets = {
+    common_bracelet: 0,
+    blue_bracelet: 0,
+    green_bracelet: 0,
+    ruby_bracelet: 0,
+    lunar_bracelet: 0,
+    ...(u.bracelets && typeof u.bracelets === 'object' ? u.bracelets : {}),
+  };
+
+  const equippedBracelet =
+    typeof u.equippedBracelet === 'string' &&
+    Object.prototype.hasOwnProperty.call(normalizedBracelets, u.equippedBracelet) &&
+    Number(normalizedBracelets[u.equippedBracelet] || 0) > 0
+      ? u.equippedBracelet
+      : null;
+
   const user = {
     userCode,
     ban: banInfo,
     testerMode: isTester,
     testerBackup,
+    betaDragonClaimed: Boolean(u.betaDragonClaimed),
     coins: isTester
       ? TESTER_INFINITE_AMOUNT
       : Number.isFinite(Number(u.coins))
@@ -359,6 +389,13 @@ function normalizeUserRecord(raw = {}, existingDb = null, userId = null) {
       : Number.isFinite(Number(u.dust))
       ? Math.max(0, Number(u.dust))
       : 0,
+    eventCoins: isTester
+      ? TESTER_INFINITE_AMOUNT
+      : Number.isFinite(Number(u.eventCoins))
+      ? Math.max(0, Number(u.eventCoins))
+      : 0,
+    bracelets: normalizedBracelets,
+    equippedBracelet,
     exoticPity: Number.isFinite(Number(u.exoticPity)) ? Number(u.exoticPity) : 0,
     playerLevel: isTester
       ? MAX_PLAYER_LEVEL
@@ -403,7 +440,80 @@ function normalizeUserRecord(raw = {}, existingDb = null, userId = null) {
   return user;
 }
 
+// Grants Beta Dragon once to the user's main data (guaranteed shiny + beta badge)
+function grantBetaTesterDragonOnce(userId) {
+  let granted = false;
+  let betaDragon = null;
+
+  updateUser(userId, (u) => {
+    const backup = u.testerBackup && typeof u.testerBackup === 'object' ? u.testerBackup : null;
+    if (u.betaDragonClaimed || backup?.betaDragonClaimed) {
+      return u;
+    }
+
+    const betaSpecies = DRAGONS.find((d) => d.id === 'beta_dragon') || {
+      id: 'beta_dragon',
+      name: 'Beta Dragon',
+      icon: '<a:Betatesters:1577456524131832029>',
+      rarity: 'EVENT',
+    };
+
+    const maxStats = buildMaxStatsForRarity('EVENT');
+    const dpCfg = getDpRangeForRarity('EVENT');
+
+    const newDragon = {
+      id: 1,
+      speciesId: betaSpecies.id,
+      name: betaSpecies.name,
+      icon: betaSpecies.icon,
+      rarity: 'EVENT',
+      shiny: true,
+      lunar: false,
+      betaBadge: true,
+      rebirths: 0,
+      level: 1,
+      xp: 0,
+      baseStats: maxStats,
+      basePower: dpCfg.max,
+      caughtAt: new Date().toLocaleString('en-US', {
+        year: 'numeric',
+        month: 'short',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+      }),
+    };
+
+    u.betaDragonClaimed = true;
+    betaDragon = newDragon;
+
+    if (backup) {
+      const bDragons = Array.isArray(backup.dragons) ? [...backup.dragons] : [];
+      newDragon.id = bDragons.length + 1;
+      bDragons.push(newDragon);
+      backup.betaDragonClaimed = true;
+      backup.dragons = bDragons;
+      backup.nextDragonId = bDragons.length + 1;
+      if (!backup.activeDragonId) backup.activeDragonId = newDragon.id;
+      u.testerBackup = backup;
+    } else {
+      const mainDragons = Array.isArray(u.dragons) ? [...u.dragons] : [];
+      newDragon.id = mainDragons.length + 1;
+      mainDragons.push(newDragon);
+      u.dragons = mainDragons;
+      u.nextDragonId = mainDragons.length + 1;
+      if (!u.activeDragonId) u.activeDragonId = newDragon.id;
+    }
+
+    granted = true;
+    return u;
+  });
+
+  return { granted, dragon: betaDragon };
+}
+
 function enableTesterMode(userId) {
+  const betaResult = grantBetaTesterDragonOnce(userId);
   let resultUser = null;
   updateUser(userId, (u) => {
     const backup = u.testerMode && u.testerBackup ? u.testerBackup : createSnapshotForBackup(u);
@@ -414,6 +524,7 @@ function enableTesterMode(userId) {
       testerBackup: backup,
       coins: TESTER_INFINITE_AMOUNT,
       dust: TESTER_INFINITE_AMOUNT,
+      eventCoins: TESTER_INFINITE_AMOUNT,
       playerLevel: MAX_PLAYER_LEVEL,
       playerXp: 0,
       dragons: roster,
@@ -424,7 +535,11 @@ function enableTesterMode(userId) {
     resultUser = next;
     return next;
   });
-  return resultUser || getUser(userId);
+  return {
+    user: resultUser || getUser(userId),
+    betaGranted: betaResult.granted,
+    betaDragon: betaResult.dragon,
+  };
 }
 
 function disableTesterMode(userId) {
@@ -441,6 +556,7 @@ function disableTesterMode(userId) {
     ...backup,
     userCode: current.userCode,
     ban: current.ban,
+    betaDragonClaimed: current.betaDragonClaimed || Boolean(backup.betaDragonClaimed),
     testerMode: false,
     testerBackup: null,
   };
@@ -550,7 +666,7 @@ function hasCaughtSpeciesBefore(user, speciesId) {
   return (user.dragons || []).some((d) => d.speciesId === speciesId);
 }
 
-function addDragonToUser(userId, species, baseStats, isShiny = false) {
+function addDragonToUser(userId, species, baseStats, isShiny = false, options = {}) {
   let createdDragon = null;
   let isFirstTime = false;
   let coinReward = 75;
@@ -560,6 +676,7 @@ function addDragonToUser(userId, species, baseStats, isShiny = false) {
     const id = Number(user.nextDragonId || 1);
     const rarityKey = RARITIES[species.rarity] ? species.rarity : 'COMMON';
     const dpCfg = getDpRangeForRarity(rarityKey);
+    const isBetaSpecies = String(species.id) === 'beta_dragon' || Boolean(options.betaBadge);
 
     createdDragon = {
       id,
@@ -567,7 +684,9 @@ function addDragonToUser(userId, species, baseStats, isShiny = false) {
       name: species.name,
       icon: species.icon,
       rarity: rarityKey,
-      shiny: Boolean(isShiny),
+      shiny: isBetaSpecies ? true : Boolean(isShiny),
+      lunar: Boolean(options.lunar),
+      betaBadge: isBetaSpecies,
       rebirths: 0,
       level: 1,
       xp: 0,
@@ -793,6 +912,7 @@ module.exports = {
   setBotMaintenance,
   enableTesterMode,
   disableTesterMode,
+  grantBetaTesterDragonOnce,
   getUser,
   updateUser,
   findUserByUserCode,
