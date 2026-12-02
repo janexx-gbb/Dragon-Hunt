@@ -1,4 +1,3 @@
-
 const { EmbedBuilder } = require('discord.js');
 const {
   getUser,
@@ -7,6 +6,8 @@ const {
   formatDragonPower,
   REBIRTH_ICON,
 } = require('../utils/database');
+const { LUNAR_ICON } = require('../data/dragons');
+const { CURRENCY_ICONS } = require('../data/item');
 
 function getEmojiCdnUrl(iconOrUrl) {
   if (!iconOrUrl || typeof iconOrUrl !== 'string') return null;
@@ -59,8 +60,11 @@ module.exports = {
     const rebirthCount = Math.max(0, Math.min(5, Number(activeDragon?.rebirths || 0)));
     const rebirthStarsLine = rebirthCount > 0 ? `\n${REBIRTH_ICON.repeat(rebirthCount)}` : '';
 
+    const shinyPrefix = activeDragon?.shiny ? `${CURRENCY_ICONS.shiny} ` : '';
+    const lunarPrefix = activeDragon?.lunar ? `${LUNAR_ICON} ` : '';
+
     const dragonBlock = activeDragon
-      ? `**${activeDragon.name}** • **Lvl.${activeDragon.level || 1}**${rebirthStarsLine}`
+      ? `${shinyPrefix}${lunarPrefix}**${activeDragon.name}** • **Lvl.${activeDragon.level || 1}**${rebirthStarsLine}`
       : 'No Active Dragon';
 
     const embed = new EmbedBuilder()
