@@ -1,9 +1,10 @@
-const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } = require('discord.js');
 const {
-  getUser,
-  adjustUserPoints,
-  randInt,
-} = require('../utils/database');
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  EmbedBuilder,
+} = require('discord.js');
+const { getUser, adjustUserPoints, randInt } = require('../utils/database');
 const { buildPlayerCombatant, simulateBattle } = require('../utils/battleEngine');
 
 module.exports = {
@@ -15,24 +16,27 @@ module.exports = {
     const opponent = message.mentions.users.first();
 
     if (!opponent || opponent.bot || opponent.id === challenger.id) {
-      return message.channel.send('Mention another player to battle! Example: `.battle @friend`');
+      await message.channel.send('Mention another player! Example: `.battle @friend`');
+      return;
     }
 
-    const challengerData = getUser(challenger.id);
-    const opponentData = getUser(opponent.id);
+    const cData = getUser(challenger.id);
+    const oData = getUser(opponent.id);
 
-    const teamA = (challengerData.team || [])
-      .map((id) => challengerData.dragons.find((d) => Number(d.id) === Number(id)))
+    const teamA = (cData.team || [])
+      .map((id) => cData.dragons.find((d) => Number(d.id) === Number(id)))
       .filter(Boolean);
-    const teamB = (opponentData.team || [])
-      .map((id) => opponentData.dragons.find((d) => Number(d.id) === Number(id)))
+    const teamB = (oData.team || [])
+      .map((id) => oData.dragons.find((d) => Number(d.id) === Number(id)))
       .filter(Boolean);
 
     if (teamA.length === 0) {
-      return message.channel.send('You need at least 1 dragon in your `.team` before battling!');
+      await message.channel.send('Set at least 1 dragon in `.team` first.');
+      return;
     }
     if (teamB.length === 0) {
-      return message.channel.send(`**${opponent.username}** hasn't set up their \`.team\` yet!`);
+      await message.channel.send(`**${opponent.username}** has no \`.team\` set.`);
+      return;
     }
 
     const inviteEmbed = new EmbedBuilder()
@@ -44,8 +48,8 @@ module.exports = {
       })
       .setTitle('Dragon Tamer Duel Challenge!')
       .setDescription(
-        `**${challenger.username}** (${teamA.length} dragons) challenged **${opponent.username}** (${teamB.length} dragons)!\n` +
-          `${opponent}, click **Accept Duel** within 30 seconds to begin.`
+        `**${challenger.username}** (${teamA.length}) vs **${opponent.username}** (${teamB.length})\n` +
+          `${opponent}, click **Accept Duel** within 30s.`
       );
 
     const row = new ActionRowBuilder().addComponents(
@@ -59,7 +63,31 @@ module.exports = {
         .setStyle(ButtonStyle.Danger)
     );
 
-    const duelMsg = await message.channel.send({ embeds: [inviteEmbed], components: [row] });
+    const duelMsg = await message.channel.send({
+      embeds: [inviteEmbed],
+      components: [row],
+    });
+
+    const onWrongUserClick = async (btnInt) => {
+      if (!btnInt.isMessageComponent()) return;
+      if (btnInt.message?.id !== duelMsg.id) return;
+      if (!['duel_accept', 'duel_decline'].includes(btnInt.customId)) return;
+
+      const isOpp = String(btnInt.user.id) === String(opponent.id);
+      const isChal = String(btnInt.user.id) === String(challenger.id);
+      const ok = btnInt.customId === 'duel_accept' ? isOpp : isOpp || isChal;
+
+      if (!ok) {
+        await btnInt
+          .reply({
+            content: `Only **${opponent.username}** can accept this duel.`,
+            ephemeral: true,
+          })
+          .catch(() => {});
+      }
+    };
+
+    duelMsg.client?.on?.('interactionCreate', onWrongUserClick);
 
     const collector = duelMsg.createMessageComponentCollector({
       filter: (i) => {
@@ -67,32 +95,14 @@ module.exports = {
           return String(i.user.id) === String(opponent.id);
         }
         if (i.customId === 'duel_decline') {
-          return String(i.user.id) === String(opponent.id) || String(i.user.id) === String(challenger.id);
+          return (
+            String(i.user.id) === String(opponent.id) ||
+            String(i.user.id) === String(challenger.id)
+          );
         }
         return false;
       },
       time: 30000,
-    });
-
-    duelMsg.client?.on?.('interactionCreate', async (btnInt) => {
-      if (!btnInt.isMessageComponent()) return;
-      if (btnInt.message?.id !== duelMsg.id) return;
-      if (btnInt.customId !== 'duel_accept' && btnInt.customId !== 'duel_decline') return;
-
-      const allowed =
-        btnInt.customId === 'duel_accept'
-          ? String(btnInt.user.id) === String(opponent.id)
-          : String(btnInt.user.id) === String(opponent.id) ||
-            String(btnInt.user.id) === String(challenger.id);
-
-      if (!allowed) {
-        await btnInt
-          .reply({
-            content: `Only **${opponent.username}** can accept this duel challenge.`,
-            ephemeral: true,
-          })
-          .catch(() => {});
-      }
     });
 
     let resolved = false;
@@ -101,27 +111,30 @@ module.exports = {
       if (resolved) return;
       resolved = true;
       collector.stop('resolved');
+      duelMsg.client?.off?.('interactionCreate', onWrongUserClick);
 
       if (interaction.customId === 'duel_decline') {
-        return interaction.update({
+        await interaction.update({
           content: `**${interaction.user.username}** declined the duel.`,
           embeds: [],
           components: [],
         });
+        return;
       }
 
-      const combatantsA = teamA.map(buildPlayerCombatant);
-      const combatantsB = teamB.map(buildPlayerCombatant);
-      const result = simulateBattle(combatantsA, combatantsB);
+      const result = simulateBattle(
+        teamA.map(buildPlayerCombatant),
+        teamB.map(buildPlayerCombatant)
+      );
 
       const winnerUser = result.winner === 'A' ? challenger : opponent;
       const loserUser = result.winner === 'A' ? opponent : challenger;
 
-      const pointsWon = randInt(35, 40);
-      const pointsLost = randInt(10, 16);
+      const ptsWin = randInt(35, 40);
+      const ptsLose = randInt(10, 16);
 
-      const winnerRank = adjustUserPoints(winnerUser.id, pointsWon);
-      const loserRank = adjustUserPoints(loserUser.id, -pointsLost);
+      const winRank = adjustUserPoints(winnerUser.id, ptsWin);
+      const loseRank = adjustUserPoints(loserUser.id, -ptsLose);
 
       const resultEmbed = new EmbedBuilder()
         .setColor(0x2ecc71)
@@ -133,17 +146,30 @@ module.exports = {
         .setTitle(`${winnerUser.username} Wins the Dragon Duel!`)
         .setDescription(
           `**${challenger.username}** vs **${opponent.username}**\n\n` +
-            `${result.logs.join('\n') || 'An intense clash of dragons!'}\n\n` +
-            `**${winnerUser.username}:** +${pointsWon} Points ${winnerRank.rank.icon} (${winnerRank.points.toLocaleString()} pts)\n` +
-            `**${loserUser.username}:** -${pointsLost} Points ${loserRank.rank.icon} (${loserRank.points.toLocaleString()} pts)`
+            (result.logs.join('\n') || 'An intense clash of dragons!')
+        )
+        .addFields(
+          {
+            name: winnerUser.username,
+            value: `+${ptsWin} Points ${winRank.rank.icon} (${winRank.points.toLocaleString()} pts)`,
+            inline: true,
+          },
+          {
+            name: loserUser.username,
+            value: `-${ptsLose} Points ${loseRank.rank.icon} (${loseRank.points.toLocaleString()} pts)`,
+            inline: true,
+          }
         );
 
       await interaction.update({ embeds: [resultEmbed], components: [] });
     });
 
     collector.on('end', (_collected, reason) => {
+      duelMsg.client?.off?.('interactionCreate', onWrongUserClick);
       if (!resolved && reason !== 'resolved') {
-        duelMsg.edit({ content: 'Duel challenge expired.', embeds: [], components: [] }).catch(() => {});
+        duelMsg
+          .edit({ content: 'Duel challenge expired.', embeds: [], components: [] })
+          .catch(() => {});
       }
     });
   },
