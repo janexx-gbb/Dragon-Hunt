@@ -2,6 +2,13 @@ const { EmbedBuilder } = require('discord.js');
 const { getUser, updateUser } = require('../utils/database');
 const { RARITIES, getScaledStats } = require('../data/dragons');
 
+function normalizeTeamIds(team) {
+  if (!Array.isArray(team)) return [];
+  return team
+    .map((id) => Number(id))
+    .filter((id) => Number.isFinite(id) && id > 0);
+}
+
 module.exports = {
   name: 'team',
   aliases: ['squad', 'party'],
@@ -9,6 +16,8 @@ module.exports = {
   async execute(message, args) {
     const userId = message.author.id;
     const user = getUser(userId);
+    const currentTeam = normalizeTeamIds(user.team);
+    const dragons = Array.isArray(user.dragons) ? user.dragons : [];
     const action = args[0]?.toLowerCase();
 
     if (action === 'add' || action === 'equip') {
@@ -17,21 +26,25 @@ module.exports = {
         return message.reply('Usage: `.team add <dragon_id>`');
       }
 
-      const dragon = user.dragons.find((d) => d.id === dragonId);
+      const dragon = dragons.find((d) => Number(d.id) === dragonId);
       if (!dragon) {
         return message.reply(`No dragon found with ID \`#${dragonId}\`.`);
       }
 
-      if (user.team.includes(dragonId)) {
+      if (currentTeam.includes(dragonId)) {
         return message.reply(`**${dragon.name}** (\`#${dragonId}\`) is already in your team!`);
       }
 
-      if (user.team.length >= 3) {
+      if (currentTeam.length >= 3) {
         return message.reply('Your team is full (max **3** dragons)! Use `.team remove <id>` first.');
       }
 
       updateUser(userId, (u) => {
-        u.team.push(dragonId);
+        const nextTeam = normalizeTeamIds(u.team);
+        if (!nextTeam.includes(dragonId) && nextTeam.length < 3) {
+          nextTeam.push(dragonId);
+        }
+        u.team = nextTeam;
         return u;
       });
 
@@ -40,12 +53,12 @@ module.exports = {
 
     if (action === 'remove' || action === 'unequip') {
       const dragonId = parseInt(args[1]?.replace('#', ''), 10);
-      if (Number.isNaN(dragonId) || !user.team.includes(dragonId)) {
+      if (Number.isNaN(dragonId) || !currentTeam.includes(dragonId)) {
         return message.reply('That dragon ID is not currently in your team.');
       }
 
       updateUser(userId, (u) => {
-        u.team = u.team.filter((id) => id !== dragonId);
+        u.team = normalizeTeamIds(u.team).filter((id) => id !== dragonId);
         return u;
       });
 
@@ -61,8 +74,8 @@ module.exports = {
     }
 
     // View active team
-    const teamDragons = user.team
-      .map((id) => user.dragons.find((d) => d.id === id))
+    const teamDragons = currentTeam
+      .map((id) => dragons.find((d) => Number(d.id) === id))
       .filter(Boolean);
 
     const lines =
