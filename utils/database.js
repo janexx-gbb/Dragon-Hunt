@@ -6,12 +6,12 @@ const dbPath = path.join(__dirname, '../data/players.json');
 const settingsPath = path.join(__dirname, '../data/bot_settings.json');
 
 const DP_BASE_RANGES = {
-  COMMON: { min: 1197, max: 1582, levelRate: 0.10 },
-  RARE: { min: 2183, max: 3586, levelRate: 0.20 },
-  EPIC: { min: 3416, max: 4101, levelRate: 0.30 },
-  LEGENDARY: { min: 5381, max: 7282, levelRate: 0.50 },
+  COMMON: { min: 1197, max: 1582, levelRate: 0.1 },
+  RARE: { min: 2183, max: 3586, levelRate: 0.2 },
+  EPIC: { min: 3416, max: 4101, levelRate: 0.3 },
+  LEGENDARY: { min: 5381, max: 7282, levelRate: 0.5 },
   MYTHIC: { min: 15271, max: 23813, levelRate: 0.75 },
-  GOD: { min: 30542, max: 47626, levelRate: 1.00 },
+  GOD: { min: 30542, max: 47626, levelRate: 1.0 },
   EVENT: { min: 15271, max: 25000, levelRate: 0.75 },
 };
 
@@ -50,7 +50,7 @@ const REBIRTH_ICON = '<:RebirthIcon:1576865024411050136>';
 const MAX_PLAYER_LEVEL = 100;
 const MAX_DRAGON_LEVEL = 50;
 const MAX_DRAGON_REBIRTHS = 5;
-const MAX_DP_RAW = 1e36; // 1ddc maximum
+const MAX_DP_RAW = 1e36;
 const TESTER_INFINITE_AMOUNT = 999999999999;
 
 const DP_SUFFIXES = [
@@ -79,11 +79,15 @@ function getDpRangeForRarity(rarityKey) {
   return DP_BASE_RANGES[rarityKey] || DP_BASE_RANGES.COMMON;
 }
 
-function loadDB() {
-  const dir = path.dirname(dbPath);
+function ensureDir(filePath) {
+  const dir = path.dirname(filePath);
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true });
   }
+}
+
+function loadDB() {
+  ensureDir(dbPath);
   if (!fs.existsSync(dbPath)) {
     fs.writeFileSync(dbPath, JSON.stringify({}, null, 2));
   }
@@ -96,10 +100,7 @@ function loadDB() {
 }
 
 function saveDB(data) {
-  const dir = path.dirname(dbPath);
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
-  }
+  ensureDir(dbPath);
   fs.writeFileSync(dbPath, JSON.stringify(data, null, 2));
 }
 
@@ -108,41 +109,38 @@ function wipeAllUsersDB() {
 }
 
 function getBotMaintenance() {
-  const dir = path.dirname(settingsPath);
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
-  }
+  const fallback = {
+    disabled: false,
+    reason: 'Bot is currently under maintenance.',
+    updatedAt: null,
+  };
+  ensureDir(settingsPath);
   if (!fs.existsSync(settingsPath)) {
-    const defaultCfg = { disabled: false, reason: 'Bot is currently under maintenance.', updatedAt: null };
-    fs.writeFileSync(settingsPath, JSON.stringify(defaultCfg, null, 2));
-    return defaultCfg;
+    fs.writeFileSync(settingsPath, JSON.stringify(fallback, null, 2));
+    return fallback;
   }
   try {
     const parsed = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+    const hasReason = typeof parsed?.reason === 'string' && parsed.reason.trim();
     return {
       disabled: Boolean(parsed?.disabled),
-      reason:
-        typeof parsed?.reason === 'string' && parsed.reason.trim()
-          ? parsed.reason.trim()
-          : 'Bot is currently under maintenance.',
+      reason: hasReason ? parsed.reason.trim() : fallback.reason,
       updatedAt: parsed?.updatedAt || null,
     };
   } catch {
-    return { disabled: false, reason: 'Bot is currently under maintenance.', updatedAt: null };
+    return fallback;
   }
 }
 
 function setBotMaintenance(disabled, reason = 'Bot is currently under maintenance.') {
-  const dir = path.dirname(settingsPath);
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
-  }
+  ensureDir(settingsPath);
+  const cleanReason =
+    typeof reason === 'string' && reason.trim()
+      ? reason.trim()
+      : 'Bot is currently under maintenance.';
   const next = {
     disabled: Boolean(disabled),
-    reason:
-      typeof reason === 'string' && reason.trim()
-        ? reason.trim()
-        : 'Bot is currently under maintenance.',
+    reason: cleanReason,
     updatedAt: Date.now(),
   };
   fs.writeFileSync(settingsPath, JSON.stringify(next, null, 2));
@@ -150,7 +148,7 @@ function setBotMaintenance(disabled, reason = 'Bot is currently under maintenanc
 }
 
 function generateUniqueUserCode(db = {}, currentId = null) {
-  const usedCodes = new Set(
+  const used = new Set(
     Object.entries(db)
       .filter(([id]) => !currentId || String(id) !== String(currentId))
       .map(([, rec]) => String(rec?.userCode || ''))
@@ -160,7 +158,7 @@ function generateUniqueUserCode(db = {}, currentId = null) {
   let code = '';
   do {
     code = String(randInt(1000000, 9999999));
-  } while (usedCodes.has(code));
+  } while (used.has(code));
 
   return code;
 }
@@ -173,15 +171,14 @@ function computeDragonPowerValue(dragon) {
   const level = Math.max(1, Math.min(MAX_DRAGON_LEVEL, Number(dragon.level || 1)));
   const rebirths = Math.max(0, Math.min(MAX_DRAGON_REBIRTHS, Number(dragon.rebirths || 0)));
 
-  const levelsGained = Math.max(0, level - 1);
   const statSum =
     Number(dragon.baseStats?.hp || 100) +
     Number(dragon.baseStats?.atk || 50) +
     Number(dragon.baseStats?.def || 20) +
     Number(dragon.baseStats?.spd || 10);
 
-  const levelUpBonus = levelsGained * statSum * cfg.levelRate;
-  const rebirthMult = 1 + rebirths * 0.30;
+  const levelUpBonus = Math.max(0, level - 1) * statSum * cfg.levelRate;
+  const rebirthMult = 1 + rebirths * 0.3;
 
   return Math.max(0, (basePower + levelUpBonus) * rebirthMult);
 }
@@ -197,14 +194,17 @@ function computeTotalDragonPowerRaw(user) {
 
 function formatDragonPower(rawValue) {
   const val = Math.max(0, Math.min(MAX_DP_RAW, Number(rawValue || 0)));
-  if (val >= MAX_DP_RAW) {
-    return '1ddc';
-  }
+  if (val >= MAX_DP_RAW) return '1ddc';
+
   for (const item of DP_SUFFIXES) {
     if (val >= item.value) {
       const scaled = val / item.value;
       const formatted =
-        scaled >= 100 ? scaled.toFixed(0) : scaled >= 10 ? scaled.toFixed(1) : scaled.toFixed(2);
+        scaled >= 100
+          ? scaled.toFixed(0)
+          : scaled >= 10
+            ? scaled.toFixed(1)
+            : scaled.toFixed(2);
       return `${formatted.replace(/\.00$/, '').replace(/(\.\d)0$/, '$1')}${item.suffix}`;
     }
   }
@@ -234,7 +234,8 @@ function buildTesterDragonsRoster(existingDragons = []) {
     const rarityKey = RARITIES[species.rarity] ? species.rarity : 'COMMON';
     const dpCfg = getDpRangeForRarity(rarityKey);
     const prev = bySpecies.get(String(species.id));
-    const isBetaSpecies = String(species.id) === 'beta_dragon' || Boolean(species.hasBetaBadge);
+    const isBetaSpecies =
+      String(species.id) === 'beta_dragon' || Boolean(species.hasBetaBadge);
 
     return {
       ...(prev || {}),
@@ -283,6 +284,58 @@ function createSnapshotForBackup(userObj) {
   );
 }
 
+function normalizeBanInfo(rawBan) {
+  if (!rawBan || typeof rawBan !== 'object' || !rawBan.active) return null;
+  const hasReason = typeof rawBan.reason === 'string' && rawBan.reason.trim();
+  return {
+    active: true,
+    permanent: Boolean(rawBan.permanent),
+    expiresAt: rawBan.permanent ? null : Number(rawBan.expiresAt || 0) || null,
+    reason: hasReason ? rawBan.reason.trim() : 'Banned by admin',
+    bannedAt: Number(rawBan.bannedAt || Date.now()),
+  };
+}
+
+function normalizeDragonItem(d, idx) {
+  const rarityKey = RARITIES[d.rarity] ? d.rarity : 'COMMON';
+  const level = Math.max(1, Math.min(MAX_DRAGON_LEVEL, Number(d.level || 1)));
+  const rebirths = Math.max(0, Math.min(MAX_DRAGON_REBIRTHS, Number(d.rebirths || 0)));
+  const baseStats =
+    d.baseStats && typeof d.baseStats === 'object'
+      ? {
+          hp: Number(d.baseStats.hp ?? 100),
+          atk: Number(d.baseStats.atk ?? 50),
+          def: Number(d.baseStats.def ?? 20),
+          spd: Number(d.baseStats.spd ?? 10),
+        }
+      : { hp: 100, atk: 50, def: 20, spd: 10 };
+
+  const dpInfo = getDpRangeForRarity(rarityKey);
+  const basePower =
+    typeof d.basePower === 'number' && Number.isFinite(d.basePower)
+      ? d.basePower
+      : randInt(dpInfo.min, dpInfo.max);
+
+  const isBeta = String(d.speciesId || '') === 'beta_dragon' || Boolean(d.betaBadge);
+
+  return {
+    ...d,
+    id: Number(d.id || idx + 1),
+    speciesId: d.speciesId || d.id || 'maiden',
+    name: d.name || 'Maiden',
+    icon: d.icon || '<a:MaidenDragon:1576849741134823545>',
+    rarity: rarityKey,
+    shiny: isBeta ? true : Boolean(d.shiny),
+    lunar: Boolean(d.lunar),
+    betaBadge: isBeta,
+    rebirths,
+    level,
+    xp: Math.max(0, Number(d.xp || 0)),
+    baseStats,
+    basePower,
+  };
+}
+
 function normalizeUserRecord(raw = {}, existingDb = null, userId = null) {
   const u = raw && typeof raw === 'object' ? raw : {};
   const dragons = Array.isArray(u.dragons) ? u.dragons : [];
@@ -295,65 +348,17 @@ function normalizeUserRecord(raw = {}, existingDb = null, userId = null) {
     ? existingCode
     : generateUniqueUserCode(existingDb || {}, userId);
 
-  const banInfo =
-    u.ban && typeof u.ban === 'object' && u.ban.active
-      ? {
-          active: true,
-          permanent: Boolean(u.ban.permanent),
-          expiresAt: u.ban.permanent ? null : Number(u.ban.expiresAt || 0) || null,
-          reason: typeof u.ban.reason === 'string' && u.ban.reason.trim() ? u.ban.reason.trim() : 'Banned by admin',
-          bannedAt: Number(u.ban.bannedAt || Date.now()),
-        }
-      : null;
-
   const isTester = Boolean(u.testerMode);
   const testerBackup =
     u.testerBackup && typeof u.testerBackup === 'object' ? u.testerBackup : null;
 
   const normalizedDragons = isTester
     ? buildTesterDragonsRoster(dragons)
-    : dragons.map((d, idx) => {
-        const rarityKey = RARITIES[d.rarity] ? d.rarity : 'COMMON';
-        const level = Math.max(1, Math.min(MAX_DRAGON_LEVEL, Number(d.level || 1)));
-        const rebirths = Math.max(0, Math.min(MAX_DRAGON_REBIRTHS, Number(d.rebirths || 0)));
-        const baseStats =
-          d.baseStats && typeof d.baseStats === 'object'
-            ? {
-                hp: Number(d.baseStats.hp ?? 100),
-                atk: Number(d.baseStats.atk ?? 50),
-                def: Number(d.baseStats.def ?? 20),
-                spd: Number(d.baseStats.spd ?? 10),
-              }
-            : { hp: 100, atk: 50, def: 20, spd: 10 };
-
-        const dpInfo = getDpRangeForRarity(rarityKey);
-        const basePower =
-          typeof d.basePower === 'number' && Number.isFinite(d.basePower)
-            ? d.basePower
-            : randInt(dpInfo.min, dpInfo.max);
-
-        const isBetaDragon = String(d.speciesId || '') === 'beta_dragon' || Boolean(d.betaBadge);
-
-        return {
-          ...d,
-          id: Number(d.id || idx + 1),
-          speciesId: d.speciesId || d.id || 'maiden',
-          name: d.name || 'Maiden',
-          icon: d.icon || '<a:MaidenDragon:1576849741134823545>',
-          rarity: rarityKey,
-          shiny: isBetaDragon ? true : Boolean(d.shiny),
-          lunar: Boolean(d.lunar),
-          betaBadge: isBetaDragon,
-          rebirths,
-          level,
-          xp: Math.max(0, Number(d.xp || 0)),
-          baseStats,
-          basePower,
-        };
-      });
+    : dragons.map(normalizeDragonItem);
 
   const activeDragonId =
-    typeof u.activeDragonId === 'number' && normalizedDragons.some((d) => d.id === u.activeDragonId)
+    typeof u.activeDragonId === 'number' &&
+    normalizedDragons.some((d) => d.id === u.activeDragonId)
       ? u.activeDragonId
       : normalizedDragons[0]?.id || null;
 
@@ -366,36 +371,34 @@ function normalizeUserRecord(raw = {}, existingDb = null, userId = null) {
     ...(u.bracelets && typeof u.bracelets === 'object' ? u.bracelets : {}),
   };
 
-  const equippedBracelet =
+  const hasBraceletStock =
     typeof u.equippedBracelet === 'string' &&
     Object.prototype.hasOwnProperty.call(normalizedBracelets, u.equippedBracelet) &&
-    Number(normalizedBracelets[u.equippedBracelet] || 0) > 0
-      ? u.equippedBracelet
-      : null;
+    Number(normalizedBracelets[u.equippedBracelet] || 0) > 0;
 
   const user = {
     userCode,
-    ban: banInfo,
+    ban: normalizeBanInfo(u.ban),
     testerMode: isTester,
     testerBackup,
     betaDragonClaimed: Boolean(u.betaDragonClaimed),
     coins: isTester
       ? TESTER_INFINITE_AMOUNT
       : Number.isFinite(Number(u.coins))
-      ? Math.max(0, Number(u.coins))
-      : 200,
+        ? Math.max(0, Number(u.coins))
+        : 200,
     dust: isTester
       ? TESTER_INFINITE_AMOUNT
       : Number.isFinite(Number(u.dust))
-      ? Math.max(0, Number(u.dust))
-      : 0,
+        ? Math.max(0, Number(u.dust))
+        : 0,
     eventCoins: isTester
       ? TESTER_INFINITE_AMOUNT
       : Number.isFinite(Number(u.eventCoins))
-      ? Math.max(0, Number(u.eventCoins))
-      : 0,
+        ? Math.max(0, Number(u.eventCoins))
+        : 0,
     bracelets: normalizedBracelets,
-    equippedBracelet,
+    equippedBracelet: hasBraceletStock ? u.equippedBracelet : null,
     exoticPity: Number.isFinite(Number(u.exoticPity)) ? Number(u.exoticPity) : 0,
     playerLevel: isTester
       ? MAX_PLAYER_LEVEL
@@ -440,13 +443,13 @@ function normalizeUserRecord(raw = {}, existingDb = null, userId = null) {
   return user;
 }
 
-// Grants Beta Dragon once to the user's main data (guaranteed shiny + beta badge)
 function grantBetaTesterDragonOnce(userId) {
   let granted = false;
   let betaDragon = null;
 
   updateUser(userId, (u) => {
-    const backup = u.testerBackup && typeof u.testerBackup === 'object' ? u.testerBackup : null;
+    const backup =
+      u.testerBackup && typeof u.testerBackup === 'object' ? u.testerBackup : null;
     if (u.betaDragonClaimed || backup?.betaDragonClaimed) {
       return u;
     }
@@ -457,9 +460,6 @@ function grantBetaTesterDragonOnce(userId) {
       icon: '<a:Betatesters:1577456524131832029>',
       rarity: 'EVENT',
     };
-
-    const maxStats = buildMaxStatsForRarity('EVENT');
-    const dpCfg = getDpRangeForRarity('EVENT');
 
     const newDragon = {
       id: 1,
@@ -473,8 +473,8 @@ function grantBetaTesterDragonOnce(userId) {
       rebirths: 0,
       level: 1,
       xp: 0,
-      baseStats: maxStats,
-      basePower: dpCfg.max,
+      baseStats: buildMaxStatsForRarity('EVENT'),
+      basePower: getDpRangeForRarity('EVENT').max,
       caughtAt: new Date().toLocaleString('en-US', {
         year: 'numeric',
         month: 'short',
@@ -516,7 +516,8 @@ function enableTesterMode(userId) {
   const betaResult = grantBetaTesterDragonOnce(userId);
   let resultUser = null;
   updateUser(userId, (u) => {
-    const backup = u.testerMode && u.testerBackup ? u.testerBackup : createSnapshotForBackup(u);
+    const backup =
+      u.testerMode && u.testerBackup ? u.testerBackup : createSnapshotForBackup(u);
     const roster = buildTesterDragonsRoster(u.dragons || []);
     const next = {
       ...u,
@@ -556,13 +557,13 @@ function disableTesterMode(userId) {
     ...backup,
     userCode: current.userCode,
     ban: current.ban,
-    betaDragonClaimed: current.betaDragonClaimed || Boolean(backup.betaDragonClaimed),
+    betaDragonClaimed:
+      current.betaDragonClaimed || Boolean(backup.betaDragonClaimed),
     testerMode: false,
     testerBackup: null,
   };
 
-  const restoredNormalized = normalizeUserRecord(restoredRaw, db, key);
-  db[key] = restoredNormalized;
+  db[key] = normalizeUserRecord(restoredRaw, db, key);
   saveDB(db);
 
   return { restored: true, user: normalizeUserRecord(db[key], db, key) };
@@ -571,9 +572,7 @@ function disableTesterMode(userId) {
 function getRankInfo(points) {
   const p = Math.max(0, Number(points || 0));
   for (const tier of RANK_TIERS) {
-    if (p >= tier.min && p <= tier.max) {
-      return tier;
-    }
+    if (p >= tier.min && p <= tier.max) return tier;
   }
   return RANK_TIERS[RANK_TIERS.length - 1];
 }
@@ -608,9 +607,9 @@ function updateUser(userId, updater) {
   const db = loadDB();
   const key = String(userId);
   const current = normalizeUserRecord(db[key], db, key);
-  const next = typeof updater === 'function' ? updater(current) : { ...current, ...updater };
-  const normalizedNext = normalizeUserRecord(next, db, key);
-  db[key] = normalizedNext;
+  const next =
+    typeof updater === 'function' ? updater(current) : { ...current, ...updater };
+  db[key] = normalizeUserRecord(next, db, key);
   saveDB(db);
   return normalizeUserRecord(db[key], db, key);
 }
@@ -630,11 +629,7 @@ function findUserByUserCode(userCode) {
     }
     if (String(normalized.userCode) === cleanCode) {
       if (changed) saveDB(db);
-      return {
-        discordId,
-        userCode: normalized.userCode,
-        user: normalized,
-      };
+      return { discordId, userCode: normalized.userCode, user: normalized };
     }
   }
 
@@ -648,7 +643,12 @@ function getBanStatus(userId) {
     return { banned: false, ban: null };
   }
 
-  if (!user.ban.permanent && user.ban.expiresAt && Date.now() >= Number(user.ban.expiresAt)) {
+  const expired =
+    !user.ban.permanent &&
+    user.ban.expiresAt &&
+    Date.now() >= Number(user.ban.expiresAt);
+
+  if (expired) {
     updateUser(userId, (u) => {
       u.ban = null;
       return u;
@@ -656,10 +656,7 @@ function getBanStatus(userId) {
     return { banned: false, ban: null };
   }
 
-  return {
-    banned: true,
-    ban: user.ban,
-  };
+  return { banned: true, ban: user.ban };
 }
 
 function hasCaughtSpeciesBefore(user, speciesId) {
@@ -676,7 +673,8 @@ function addDragonToUser(userId, species, baseStats, isShiny = false, options = 
     const id = Number(user.nextDragonId || 1);
     const rarityKey = RARITIES[species.rarity] ? species.rarity : 'COMMON';
     const dpCfg = getDpRangeForRarity(rarityKey);
-    const isBetaSpecies = String(species.id) === 'beta_dragon' || Boolean(options.betaBadge);
+    const isBetaSpecies =
+      String(species.id) === 'beta_dragon' || Boolean(options.betaBadge);
 
     createdDragon = {
       id,
@@ -707,9 +705,7 @@ function addDragonToUser(userId, species, baseStats, isShiny = false, options = 
     };
 
     user.dragons.push(createdDragon);
-    if (!user.activeDragonId) {
-      user.activeDragonId = createdDragon.id;
-    }
+    if (!user.activeDragonId) user.activeDragonId = createdDragon.id;
     user.nextDragonId = id + 1;
     coinReward = isFirstTime ? 150 : 75;
     user.coins = Number(user.coins || 0) + coinReward;
@@ -719,29 +715,35 @@ function addDragonToUser(userId, species, baseStats, isShiny = false, options = 
   return { dragon: createdDragon, isFirstTime, coinReward };
 }
 
+// Semi-hard player XP curve
 function getRequiredPlayerXp(level) {
   const lvl = Math.max(1, Math.min(MAX_PLAYER_LEVEL, Number(level || 1)));
-  return 100 + (lvl - 1) * 50;
+  return Math.floor(250 * Math.pow(1.35, lvl - 1));
+}
+
+function capQty(raw, maxCap) {
+  return Math.max(1, Math.min(maxCap, Math.floor(Number(raw || 1))));
 }
 
 function rollSingleLevelUpReward(playerLevel) {
   const lvl = Math.max(1, Math.min(MAX_PLAYER_LEVEL, Number(playerLevel || 1)));
-  const rewardCategory = randInt(1, 3);
+  const cat = randInt(1, 3);
+  const cap = (n) => Math.max(1, Math.min(20, n));
 
   if (lvl <= 10) {
-    if (rewardCategory === 1) {
+    if (cat === 1) {
       const pool = ['common', 'rare'];
       const key = pool[randInt(0, pool.length - 1)];
-      const qty = randInt(1, 5);
+      const qty = cap(randInt(1, 5));
       return {
         type: 'talisman',
         key,
         qty,
-        label: `+${qty} ${key.charAt(0).toUpperCase() + key.slice(1)} Talisman`,
+        label: `+${qty} ${key[0].toUpperCase()}${key.slice(1)} Talisman`,
       };
     }
-    if (rewardCategory === 2) {
-      const qty = randInt(1, 2);
+    if (cat === 2) {
+      const qty = cap(randInt(1, 2));
       return {
         type: 'egg',
         qty,
@@ -750,23 +752,27 @@ function rollSingleLevelUpReward(playerLevel) {
       };
     }
     const coins = randInt(200, 600);
-    return { type: 'coins', qty: coins, label: `+${coins.toLocaleString()} Dragon Coins` };
+    return {
+      type: 'coins',
+      qty: coins,
+      label: `+${coins.toLocaleString()} Dragon Coins`,
+    };
   }
 
   if (lvl <= 20) {
-    if (rewardCategory === 1) {
+    if (cat === 1) {
       const pool = ['common', 'rare', 'epic'];
       const key = pool[randInt(0, pool.length - 1)];
-      const qty = randInt(1, 7);
+      const qty = cap(randInt(1, 7));
       return {
         type: 'talisman',
         key,
         qty,
-        label: `+${qty} ${key.charAt(0).toUpperCase() + key.slice(1)} Talisman`,
+        label: `+${qty} ${key[0].toUpperCase()}${key.slice(1)} Talisman`,
       };
     }
-    if (rewardCategory === 2) {
-      const qty = randInt(1, 4);
+    if (cat === 2) {
+      const qty = cap(randInt(1, 4));
       return {
         type: 'egg',
         qty,
@@ -775,23 +781,27 @@ function rollSingleLevelUpReward(playerLevel) {
       };
     }
     const coins = randInt(350, 700);
-    return { type: 'coins', qty: coins, label: `+${coins.toLocaleString()} Dragon Coins` };
+    return {
+      type: 'coins',
+      qty: coins,
+      label: `+${coins.toLocaleString()} Dragon Coins`,
+    };
   }
 
   if (lvl <= 50) {
-    if (rewardCategory === 1) {
+    if (cat === 1) {
       const pool = ['common', 'rare', 'epic', 'master'];
       const key = pool[randInt(0, pool.length - 1)];
-      const qty = randInt(1, 10);
+      const qty = cap(randInt(1, 10));
       return {
         type: 'talisman',
         key,
         qty,
-        label: `+${qty} ${key.charAt(0).toUpperCase() + key.slice(1)} Talisman`,
+        label: `+${qty} ${key[0].toUpperCase()}${key.slice(1)} Talisman`,
       };
     }
-    if (rewardCategory === 2) {
-      const qty = randInt(1, 6);
+    if (cat === 2) {
+      const qty = cap(randInt(1, 6));
       return {
         type: 'egg',
         qty,
@@ -800,22 +810,26 @@ function rollSingleLevelUpReward(playerLevel) {
       };
     }
     const coins = randInt(500, 1200);
-    return { type: 'coins', qty: coins, label: `+${coins.toLocaleString()} Dragon Coins` };
+    return {
+      type: 'coins',
+      qty: coins,
+      label: `+${coins.toLocaleString()} Dragon Coins`,
+    };
   }
 
-  if (rewardCategory === 1) {
+  if (cat === 1) {
     const pool = ['common', 'rare', 'epic', 'master', 'exotic'];
     const key = pool[randInt(0, pool.length - 1)];
-    const qty = randInt(10, 16);
+    const qty = cap(randInt(10, 16));
     return {
       type: 'talisman',
       key,
       qty,
-      label: `+${qty} ${key.charAt(0).toUpperCase() + key.slice(1)} Talisman`,
+      label: `+${qty} ${key[0].toUpperCase()}${key.slice(1)} Talisman`,
     };
   }
-  if (rewardCategory === 2) {
-    const qty = randInt(1, 15);
+  if (cat === 2) {
+    const qty = cap(randInt(1, 15));
     return {
       type: 'egg',
       qty,
@@ -824,7 +838,11 @@ function rollSingleLevelUpReward(playerLevel) {
     };
   }
   const coins = randInt(1000, 2500);
-  return { type: 'coins', qty: coins, label: `+${coins.toLocaleString()} Dragon Coins` };
+  return {
+    type: 'coins',
+    qty: coins,
+    label: `+${coins.toLocaleString()} Dragon Coins`,
+  };
 }
 
 function grantPlayerExp(userId, xpGain) {
@@ -849,9 +867,11 @@ function grantPlayerExp(userId, xpGain) {
 
       const reward = rollSingleLevelUpReward(user.playerLevel);
       if (reward.type === 'talisman') {
-        user.talismans[reward.key] = Number(user.talismans[reward.key] || 0) + reward.qty;
+        const cur = Number(user.talismans[reward.key] || 0);
+        user.talismans[reward.key] = cur + reward.qty;
       } else if (reward.type === 'egg') {
-        for (let i = 0; i < reward.qty; i += 1) {
+        const eggsToAdd = capQty(reward.qty, 20);
+        for (let i = 0; i < eggsToAdd; i += 1) {
           user.eggs.push({
             id: `${Date.now()}_${i}_${Math.random().toString(36).slice(2, 7)}`,
             status: 'hold',
@@ -863,10 +883,7 @@ function grantPlayerExp(userId, xpGain) {
         user.coins = Number(user.coins || 0) + reward.qty;
       }
 
-      levelUps.push({
-        newLevel: user.playerLevel,
-        reward,
-      });
+      levelUps.push({ newLevel: user.playerLevel, reward });
     }
 
     if (user.playerLevel >= MAX_PLAYER_LEVEL) {
