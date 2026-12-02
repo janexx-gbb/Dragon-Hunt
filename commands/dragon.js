@@ -1,7 +1,16 @@
-const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } = require('discord.js');
+const {
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  EmbedBuilder,
+  ModalBuilder,
+  TextInputBuilder,
+  TextInputStyle,
+} = require('discord.js');
 const { getUser, updateUser, REBIRTH_ICON } = require('../utils/database');
 const {
   RARITIES,
+  LUNAR_ICON,
   getScaledStats,
   getDragonTpsPercentage,
   getXpRequiredForLevel,
@@ -9,6 +18,13 @@ const {
 const { FOODS, CURRENCY_ICONS } = require('../data/item');
 
 const MAX_LEVEL = 50;
+const MAX_FEED_QTY = 100;
+
+function formatDragonNameAfter(dragon) {
+  const shinyIcon = dragon?.shiny ? ` ${CURRENCY_ICONS.shiny}` : '';
+  const lunarIcon = dragon?.lunar ? ` ${LUNAR_ICON}` : '';
+  return `${dragon?.name || 'Unknown Dragon'}${shinyIcon}${lunarIcon}`;
+}
 
 function getDragonEmojiUrl(dragon) {
   if (!dragon || typeof dragon !== 'object') return null;
@@ -19,8 +35,8 @@ function getDragonEmojiUrl(dragon) {
 }
 
 function applyXpToDragon(dragon, xpAmount) {
-  let currentLevel = dragon.level || 1;
-  let currentXp = (dragon.xp || 0) + xpAmount;
+  let currentLevel = Math.max(1, Number(dragon.level || 1));
+  let currentXp = Math.max(0, Number(dragon.xp || 0)) + Number(xpAmount || 0);
 
   while (currentLevel < MAX_LEVEL) {
     const needed = getXpRequiredForLevel(currentLevel);
@@ -37,22 +53,24 @@ function applyXpToDragon(dragon, xpAmount) {
     currentXp = Math.min(currentXp, getXpRequiredForLevel(MAX_LEVEL));
   }
 
-  dragon.level = currentLevel;
-  dragon.xp = currentXp;
-  return dragon;
+  return {
+    ...dragon,
+    level: currentLevel,
+    xp: currentXp,
+  };
 }
 
 function buildProfileEmbed(dragon) {
   const rarityInfo = RARITIES[dragon.rarity] || RARITIES.COMMON;
   const neededXp = getXpRequiredForLevel(dragon.level || 1);
-  const shinyIcon = dragon.shiny ? ` ${CURRENCY_ICONS.shiny}` : '';
+  const displayName = formatDragonNameAfter(dragon);
   const rebirthCount = Math.max(0, Math.min(5, Number(dragon.rebirths || 0)));
   const rebirthLine = rebirthCount > 0 ? `\n${REBIRTH_ICON.repeat(rebirthCount)}` : '';
 
   const embed = new EmbedBuilder()
     .setColor(rarityInfo.color)
     .setDescription(
-      `**Name:** ${dragon.name}${shinyIcon}\n` +
+      `**Name:** ${displayName}\n` +
         `**Tier:** ${rarityInfo.icon}\n` +
         `**Xp:** ${(dragon.xp || 0).toLocaleString()}/${neededXp.toLocaleString()}\n` +
         `**Level:** ${dragon.level || 1}/${MAX_LEVEL}` +
@@ -71,12 +89,12 @@ function buildStatsEmbed(dragon) {
   const rarityInfo = RARITIES[dragon.rarity] || RARITIES.COMMON;
   const scaled = getScaledStats(dragon);
   const tpsPct = getDragonTpsPercentage(dragon);
-  const shinyIcon = dragon.shiny ? ` ${CURRENCY_ICONS.shiny}` : '';
+  const displayName = formatDragonNameAfter(dragon);
 
   const embed = new EmbedBuilder()
     .setColor(rarityInfo.color)
     .setDescription(
-      `**Name:** ${dragon.name}${shinyIcon}\n` +
+      `**Name:** ${displayName}\n` +
         `**Tier:** ${rarityInfo.icon}\n\n` +
         `**HP:** ${scaled.hp}\n` +
         `**ATK:** ${scaled.atk}\n` +
@@ -106,24 +124,125 @@ function buildActionRow() {
   );
 }
 
-function buildFoodSelectionRow(userItems) {
+function buildFoodSelectionRows(userItems, isMaxLevel = false) {
   const foodKeys = ['apple', 'bread', 'golden_apple', 'rainbow_apple'];
-  const row = new ActionRowBuilder();
+  const foodRow = new ActionRowBuilder();
 
   for (const key of foodKeys) {
     const food = FOODS[key];
-    const qty = (userItems && userItems[key]) || 0;
-    row.addComponents(
+    const qty = Number((userItems && userItems[key]) || 0);
+    foodRow.addComponents(
       new ButtonBuilder()
-        .setCustomId(`feed_${key}`)
+        .setCustomId(`select_food_${key}`)
         .setEmoji(food.icon)
         .setLabel(`${food.name} (${qty})`)
-        .setStyle(qty > 0 ? ButtonStyle.Secondary : ButtonStyle.Danger)
-        .setDisabled(qty <= 0)
+        .setStyle(qty > 0 && !isMaxLevel ? ButtonStyle.Secondary : ButtonStyle.Danger)
+        .setDisabled(qty <= 0 || isMaxLevel)
     );
   }
 
-  return row;
+  const backRow = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId('dprof_back')
+      .setLabel('Back to Profile')
+      .setStyle(ButtonStyle.Secondary)
+  );
+
+  return [foodRow, backRow];
+}
+
+function buildQuantityRows(foodKey, ownedQty, isMaxLevel = false) {
+  const maxAllowed = Math.max(0, Math.min(MAX_FEED_QTY, Number(ownedQty || 0)));
+
+  const qtyRow = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`feedqty_${foodKey}_1`)
+      .setLabel('Feed x1')
+      .setStyle(ButtonStyle.Success)
+      .setDisabled(isMaxLevel || maxAllowed < 1),
+    new ButtonBuilder()
+      .setCustomId(`feedqty_${foodKey}_5`)
+      .setLabel('Feed x5')
+      .setStyle(ButtonStyle.Success)
+      .setDisabled(isMaxLevel || maxAllowed < 5),
+    new ButtonBuilder()
+      .setCustomId(`feedqty_${foodKey}_10`)
+      .setLabel('Feed x10')
+      .setStyle(ButtonStyle.Success)
+      .setDisabled(isMaxLevel || maxAllowed < 10),
+    new ButtonBuilder()
+      .setCustomId(`feedqty_${foodKey}_${maxAllowed}`)
+      .setLabel(`Max (${maxAllowed})`)
+      .setStyle(ButtonStyle.Primary)
+      .setDisabled(isMaxLevel || maxAllowed < 1),
+    new ButtonBuilder()
+      .setCustomId(`feedcustom_${foodKey}`)
+      .setLabel('Custom (1-100)')
+      .setStyle(ButtonStyle.Secondary)
+      .setDisabled(isMaxLevel || maxAllowed < 1)
+  );
+
+  const navRow = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId('dprof_feed')
+      .setLabel('← Change Food')
+      .setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId('dprof_back')
+      .setLabel('Back to Profile')
+      .setStyle(ButtonStyle.Secondary)
+  );
+
+  return [qtyRow, navRow];
+}
+
+function executeFeedBatch(userId, dragonId, foodKey, requestedQty) {
+  const latestUser = getUser(userId);
+  const idx = latestUser.dragons.findIndex((d) => Number(d.id) === Number(dragonId));
+  if (idx === -1) {
+    return { error: 'Dragon no longer exists in your collection.' };
+  }
+
+  const targetDragon = latestUser.dragons[idx];
+  if (Number(targetDragon.level || 1) >= MAX_LEVEL) {
+    return { error: `**${formatDragonNameAfter(targetDragon)}** is already at **Max Level (${MAX_LEVEL})**!` };
+  }
+
+  const food = FOODS[foodKey];
+  const ownedQty = Number((latestUser.items && latestUser.items[foodKey]) || 0);
+  if (!food || ownedQty <= 0) {
+    return { error: 'You do not have any of that food left!' };
+  }
+
+  const cleanQty = Math.max(1, Math.min(MAX_FEED_QTY, ownedQty, Math.floor(Number(requestedQty || 1))));
+  const oldLevel = Number(targetDragon.level || 1);
+  const totalXpGain = Number(food.xpGain || 0) * cleanQty;
+  const updatedDragon = applyXpToDragon({ ...targetDragon }, totalXpGain);
+
+  let remainingFood = 0;
+  updateUser(userId, (u) => {
+    u.items = u.items || {};
+    u.items[foodKey] = Math.max(0, Number(u.items[foodKey] || 0) - cleanQty);
+    remainingFood = u.items[foodKey];
+
+    const targetIdx = u.dragons.findIndex((d) => Number(d.id) === Number(dragonId));
+    if (targetIdx !== -1) {
+      u.dragons[targetIdx] = updatedDragon;
+    }
+    return u;
+  });
+
+  const displayName = formatDragonNameAfter(updatedDragon);
+  const statusText =
+    updatedDragon.level > oldLevel
+      ? `🎉 **Level Up!** Fed **${cleanQty}x ${food.name}** ${food.icon} (+${totalXpGain.toLocaleString()} XP) — **${displayName}** reached **Level ${updatedDragon.level}**!`
+      : `Fed **${cleanQty}x ${food.name}** ${food.icon} (+${totalXpGain.toLocaleString()} XP) to **${displayName}**.`;
+
+  return {
+    updatedDragon,
+    remainingFood,
+    statusText,
+  };
 }
 
 module.exports = {
@@ -152,7 +271,8 @@ module.exports = {
       return message.reply(`You don't own a dragon with ID \`#${dragonId}\`.`);
     }
 
-    let currentDragon = user.dragons[dragonIndex];
+    let currentDragon = { ...user.dragons[dragonIndex] };
+    let selectedFoodKey = null;
 
     const msg = await message.reply({
       embeds: [buildProfileEmbed(currentDragon)],
@@ -161,7 +281,7 @@ module.exports = {
 
     const collector = msg.createMessageComponentCollector({
       filter: (i) => i.user.id === userId,
-      time: 90000,
+      time: 120000,
     });
 
     collector.on('collect', async (interaction) => {
@@ -175,10 +295,13 @@ module.exports = {
         });
       }
 
-      currentDragon = latestUser.dragons[idx];
+      currentDragon = { ...latestUser.dragons[idx] };
+      const isMaxLevel = Number(currentDragon.level || 1) >= MAX_LEVEL;
 
       if (interaction.customId === 'dprof_stats') {
+        selectedFoodKey = null;
         await interaction.update({
+          content: null,
           embeds: [buildStatsEmbed(currentDragon)],
           components: [buildActionRow()],
         });
@@ -186,30 +309,24 @@ module.exports = {
       }
 
       if (interaction.customId === 'dprof_feed') {
-        if ((currentDragon.level || 1) >= MAX_LEVEL) {
+        selectedFoodKey = null;
+        if (isMaxLevel) {
           return interaction.reply({
-            content: `**${currentDragon.name}** is already at **Max Level (${MAX_LEVEL})**!`,
+            content: `**${formatDragonNameAfter(currentDragon)}** is already at **Max Level (${MAX_LEVEL})**!`,
             ephemeral: true,
           });
         }
 
-        const foodRow = buildFoodSelectionRow(latestUser.items);
-        const backRow = new ActionRowBuilder().addComponents(
-          new ButtonBuilder()
-            .setCustomId('dprof_back')
-            .setLabel('Back to Profile')
-            .setStyle(ButtonStyle.Secondary)
-        );
-
         await interaction.update({
-          content: `Select which food to feed **${currentDragon.name}** (\`#${currentDragon.id}\`):`,
+          content: `Select which food to feed **${formatDragonNameAfter(currentDragon)}** (\`#${currentDragon.id}\`):`,
           embeds: [buildProfileEmbed(currentDragon)],
-          components: [foodRow, backRow],
+          components: buildFoodSelectionRows(latestUser.items, isMaxLevel),
         });
         return;
       }
 
       if (interaction.customId === 'dprof_back') {
+        selectedFoodKey = null;
         await interaction.update({
           content: null,
           embeds: [buildProfileEmbed(currentDragon)],
@@ -218,41 +335,126 @@ module.exports = {
         return;
       }
 
-      if (interaction.customId.startsWith('feed_')) {
-        const foodKey = interaction.customId.replace('feed_', '');
+      // Step 1: Select food type -> stay in feed mode and show quantity options (1 to 100)
+      if (interaction.customId.startsWith('select_food_')) {
+        const foodKey = interaction.customId.replace('select_food_', '');
         const food = FOODS[foodKey];
-        const qty = (latestUser.items && latestUser.items[foodKey]) || 0;
+        const ownedQty = Number((latestUser.items && latestUser.items[foodKey]) || 0);
 
-        if (!food || qty <= 0) {
+        if (!food || ownedQty <= 0) {
           return interaction.reply({
             content: 'You do not have any of that food left!',
             ephemeral: true,
           });
         }
 
-        const oldLevel = currentDragon.level || 1;
-        const updatedDragon = applyXpToDragon({ ...currentDragon }, food.xpGain);
-
-        updateUser(userId, (u) => {
-          u.items[foodKey] = Math.max(0, (u.items[foodKey] || 0) - 1);
-          const targetIdx = u.dragons.findIndex((d) => Number(d.id) === dragonId);
-          if (targetIdx !== -1) {
-            u.dragons[targetIdx] = updatedDragon;
-          }
-          return u;
+        selectedFoodKey = foodKey;
+        await interaction.update({
+          content: `Feeding **${food.name}** ${food.icon} (+${food.xpGain} XP each) to **${formatDragonNameAfter(currentDragon)}** • Owned: **${ownedQty}** (Max **${MAX_FEED_QTY}** per feed):`,
+          embeds: [buildProfileEmbed(currentDragon)],
+          components: buildQuantityRows(foodKey, ownedQty, isMaxLevel),
         });
+        return;
+      }
 
-        currentDragon = updatedDragon;
-        const leveledUpMsg =
-          updatedDragon.level > oldLevel
-            ? `🎉 **Level Up!** **${updatedDragon.name}** reached **Level ${updatedDragon.level}**!`
-            : `Fed **${food.name}** ${food.icon} (+${food.xpGain} XP) to **${updatedDragon.name}**.`;
+      // Step 2A: Quick quantity feed (x1, x5, x10, Max up to 100) -> STAY in feed menu!
+      if (interaction.customId.startsWith('feedqty_')) {
+        const parts = interaction.customId.split('_');
+        const qty = Number(parts.pop());
+        const foodKey = parts.slice(1).join('_');
+
+        const result = executeFeedBatch(userId, dragonId, foodKey, qty);
+        if (result.error) {
+          return interaction.reply({ content: result.error, ephemeral: true });
+        }
+
+        currentDragon = result.updatedDragon;
+        const postMax = Number(currentDragon.level || 1) >= MAX_LEVEL;
+        const refreshedUser = getUser(userId);
+
+        // If user still has this food and dragon isn't max level, keep quantity buttons open; otherwise stay in food menu
+        const nextComponents =
+          !postMax && result.remainingFood > 0
+            ? buildQuantityRows(foodKey, result.remainingFood, postMax)
+            : buildFoodSelectionRows(refreshedUser.items, postMax);
 
         await interaction.update({
-          content: leveledUpMsg,
+          content: result.statusText,
           embeds: [buildProfileEmbed(currentDragon)],
-          components: [buildActionRow()],
+          components: nextComponents,
         });
+        return;
+      }
+
+      // Step 2B: Custom Quantity Modal (1 - 100)
+      if (interaction.customId.startsWith('feedcustom_')) {
+        const foodKey = interaction.customId.replace('feedcustom_', '');
+        const food = FOODS[foodKey];
+        const ownedQty = Number((latestUser.items && latestUser.items[foodKey]) || 0);
+        const maxAllowed = Math.min(MAX_FEED_QTY, ownedQty);
+
+        if (!food || maxAllowed <= 0) {
+          return interaction.reply({
+            content: 'You do not have any of that food left!',
+            ephemeral: true,
+          });
+        }
+
+        const modalId = `feedmodal_${dragonId}_${foodKey}_${Date.now()}`;
+        const modal = new ModalBuilder()
+          .setCustomId(modalId)
+          .setTitle(`Feed ${food.name} (1 - ${maxAllowed})`);
+
+        const qtyInput = new TextInputBuilder()
+          .setCustomId('feed_qty_input')
+          .setLabel(`Quantity to feed (Max ${MAX_FEED_QTY}, Owned ${ownedQty})`)
+          .setStyle(TextInputStyle.Short)
+          .setPlaceholder(`Enter a number from 1 to ${maxAllowed}`)
+          .setRequired(true)
+          .setMinLength(1)
+          .setMaxLength(3);
+
+        modal.addComponents(new ActionRowBuilder().addComponents(qtyInput));
+        await interaction.showModal(modal);
+
+        try {
+          const submitted = await interaction.awaitModalSubmit({
+            filter: (m) => m.customId === modalId && m.user.id === userId,
+            time: 30000,
+          });
+
+          const rawInput = submitted.fields.getTextInputValue('feed_qty_input').trim();
+          const parsedQty = Number(rawInput);
+
+          if (!Number.isInteger(parsedQty) || parsedQty < 1 || parsedQty > MAX_FEED_QTY) {
+            return submitted.reply({
+              content: `❌ Invalid quantity. Please enter a whole number between **1** and **${MAX_FEED_QTY}**.`,
+              ephemeral: true,
+            });
+          }
+
+          const result = executeFeedBatch(userId, dragonId, foodKey, parsedQty);
+          if (result.error) {
+            return submitted.reply({ content: result.error, ephemeral: true });
+          }
+
+          currentDragon = result.updatedDragon;
+          const postMax = Number(currentDragon.level || 1) >= MAX_LEVEL;
+          const refreshedUser = getUser(userId);
+
+          const nextComponents =
+            !postMax && result.remainingFood > 0
+              ? buildQuantityRows(foodKey, result.remainingFood, postMax)
+              : buildFoodSelectionRows(refreshedUser.items, postMax);
+
+          await submitted.update({
+            content: result.statusText,
+            embeds: [buildProfileEmbed(currentDragon)],
+            components: nextComponents,
+          });
+        } catch {
+          // Modal closed or timed out without submitting — keep current state untouched
+        }
       }
     });
 
