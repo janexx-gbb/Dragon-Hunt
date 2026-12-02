@@ -1,3 +1,4 @@
+
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } = require('discord.js');
 const { getUser, REBIRTH_ICON } = require('../utils/database');
 const { RARITIES } = require('../data/dragons');
@@ -5,12 +6,35 @@ const { CURRENCY_ICONS } = require('../data/item');
 
 const PAGE_SIZE = 10;
 const RARITY_WEIGHT = {
-  MYTHIC: 5,
-  LEGENDARY: 4,
-  EPIC: 3,
-  RARE: 2,
-  COMMON: 1,
+  GOD: 6,
+  EVENT: 5,
+  MYTHIC: 4,
+  LEGENDARY: 3,
+  EPIC: 2,
+  RARE: 1,
+  COMMON: 0,
 };
+const RARITY_FILTERS = ['ALL', 'GOD', 'MYTHIC', 'LEGENDARY', 'EPIC', 'RARE', 'COMMON'];
+
+function getRarityFilterLabel(filterKey) {
+  if (!filterKey || filterKey === 'ALL') return 'All';
+  const labels = {
+    GOD: 'God',
+    EVENT: 'Event',
+    MYTHIC: 'Mythic',
+    LEGENDARY: 'Legendary',
+    EPIC: 'Epic',
+    RARE: 'Rare',
+    COMMON: 'Common',
+  };
+  return labels[filterKey] || filterKey;
+}
+
+function filterDragonsByRarity(dragons, filterKey = 'ALL') {
+  const list = Array.isArray(dragons) ? dragons : [];
+  if (!filterKey || filterKey === 'ALL') return list;
+  return list.filter((d) => String(d?.rarity || 'COMMON').toUpperCase() === filterKey);
+}
 
 function sortDragonsList(dragons, mode = 'id') {
   const list = Array.isArray(dragons) ? [...dragons] : [];
@@ -19,7 +43,7 @@ function sortDragonsList(dragons, mode = 'id') {
   }
   if (mode === 'rarity') {
     return list.sort((a, b) => {
-      const rw = (RARITY_WEIGHT[b.rarity] || 0) - (RARITY_WEIGHT[a.rarity] || 0);
+      const rw = (RARITY_WEIGHT[b.rarity] ?? -1) - (RARITY_WEIGHT[a.rarity] ?? -1);
       if (rw !== 0) return rw;
       return Number(a.id || 0) - Number(b.id || 0);
     });
@@ -27,8 +51,10 @@ function sortDragonsList(dragons, mode = 'id') {
   return list.sort((a, b) => Number(a.id || 0) - Number(b.id || 0));
 }
 
-function buildCollectionPages(username, dragons, sortMode = 'id') {
-  const sorted = sortDragonsList(dragons, sortMode);
+function buildCollectionPages(username, dragons, sortMode = 'id', rarityFilter = 'ALL') {
+  const filtered = filterDragonsByRarity(dragons, rarityFilter);
+  const sorted = sortDragonsList(filtered, sortMode);
+  const filterLabel = getRarityFilterLabel(rarityFilter);
 
   if (sorted.length === 0) {
     return [
@@ -36,9 +62,12 @@ function buildCollectionPages(username, dragons, sortMode = 'id') {
         .setColor(0x95a5a6)
         .setTitle(`${username}'s Dragon Collection`)
         .setDescription(
-          `You haven't sealed any dragons yet!\n` +
-            `Use \`.dragonhunt\` or \`.dh\` to find wild dragons and seal them with a Talisman.`
-        ),
+          rarityFilter && rarityFilter !== 'ALL'
+            ? `No **${filterLabel}** dragons found in this collection.`
+            : `You haven't sealed any dragons yet!\n` +
+                `Use \`.dragonhunt\` or \`.dh\` to find wild dragons and seal them with a Talisman.`
+        )
+        .setFooter({ text: `Filter: ${filterLabel}` }),
     ];
   }
 
@@ -61,10 +90,10 @@ function buildCollectionPages(username, dragons, sortMode = 'id') {
       .setColor(0x3498db)
       .setTitle(`${username}'s Dragon Collection`)
       .setDescription(
-        `Total Dragons: **${sorted.length}** | Sort: **${sortLabel}** | Inspect any dragon with \`.dragon <id>\`\n\n` +
+        `Total Dragons: **${sorted.length}** | Filter: **${filterLabel}** | Sort: **${sortLabel}** | Inspect any dragon with \`.dragon <id>\`\n\n` +
           lines.join('\n')
       )
-      .setFooter({ text: `Page ${p + 1}/${totalPages} • Order: ${sortLabel}` });
+      .setFooter({ text: `Page ${p + 1}/${totalPages} • Filter: ${filterLabel} • Order: ${sortLabel}` });
 
     pages.push(embed);
   }
@@ -80,14 +109,20 @@ module.exports = {
     const targetUser = message.mentions.users.first() || message.author;
     const user = getUser(targetUser.id);
     let sortMode = 'id';
+    let rarityFilter = 'ALL';
     let page = 0;
 
-    let pages = buildCollectionPages(targetUser.username, user.dragons, sortMode);
+    let pages = buildCollectionPages(targetUser.username, user.dragons, sortMode, rarityFilter);
 
     const nextSortMode = (current) => {
       if (current === 'id') return 'alpha';
       if (current === 'alpha') return 'rarity';
       return 'id';
+    };
+
+    const nextRarityFilter = (current) => {
+      const idx = RARITY_FILTERS.indexOf(current);
+      return RARITY_FILTERS[(idx + 1) % RARITY_FILTERS.length];
     };
 
     const getSortButtonLabel = (current) => {
@@ -96,39 +131,40 @@ module.exports = {
       return 'Sort: ID';
     };
 
-    const getRow = (idx, mode, pageCount) =>
-      new ActionRowBuilder().addComponents(
+    const getFilterButtonLabel = (current) => `Filter: ${getRarityFilterLabel(current)}`;
+
+    const getRow = (idx, mode, filterKey, pageCount) => {
+      const buttons = [];
+      if (pageCount > 1) {
+        buttons.push(
+          new ButtonBuilder()
+            .setCustomId('col_prev')
+            .setLabel('Prev')
+            .setStyle(ButtonStyle.Secondary)
+            .setDisabled(idx <= 0),
+          new ButtonBuilder()
+            .setCustomId('col_next')
+            .setLabel('Next')
+            .setStyle(ButtonStyle.Secondary)
+            .setDisabled(idx >= pageCount - 1)
+        );
+      }
+      buttons.push(
         new ButtonBuilder()
-          .setCustomId('col_prev')
-          .setLabel('Prev')
-          .setStyle(ButtonStyle.Secondary)
-          .setDisabled(idx <= 0),
-        new ButtonBuilder()
-          .setCustomId('col_next')
-          .setLabel('Next')
-          .setStyle(ButtonStyle.Secondary)
-          .setDisabled(idx >= pageCount - 1),
+          .setCustomId('col_filter')
+          .setLabel(getFilterButtonLabel(filterKey))
+          .setStyle(ButtonStyle.Success),
         new ButtonBuilder()
           .setCustomId('col_sort')
           .setLabel(getSortButtonLabel(mode))
           .setStyle(ButtonStyle.Primary)
       );
-
-    const hasMultiplePages = pages.length > 1;
-    const initialComponents = hasMultiplePages
-      ? [getRow(page, sortMode, pages.length)]
-      : [
-          new ActionRowBuilder().addComponents(
-            new ButtonBuilder()
-              .setCustomId('col_sort')
-              .setLabel(getSortButtonLabel(sortMode))
-              .setStyle(ButtonStyle.Primary)
-          ),
-        ];
+      return new ActionRowBuilder().addComponents(buttons);
+    };
 
     const msg = await message.reply({
       embeds: [pages[page]],
-      components: initialComponents,
+      components: [getRow(page, sortMode, rarityFilter, pages.length)],
     });
 
     const collector = msg.createMessageComponentCollector({
@@ -141,26 +177,21 @@ module.exports = {
         page -= 1;
       } else if (interaction.customId === 'col_next' && page < pages.length - 1) {
         page += 1;
+      } else if (interaction.customId === 'col_filter') {
+        rarityFilter = nextRarityFilter(rarityFilter);
+        page = 0;
+        const freshUser = getUser(targetUser.id);
+        pages = buildCollectionPages(targetUser.username, freshUser.dragons, sortMode, rarityFilter);
       } else if (interaction.customId === 'col_sort') {
         sortMode = nextSortMode(sortMode);
         page = 0;
         const freshUser = getUser(targetUser.id);
-        pages = buildCollectionPages(targetUser.username, freshUser.dragons, sortMode);
+        pages = buildCollectionPages(targetUser.username, freshUser.dragons, sortMode, rarityFilter);
       }
-
-      const row =
-        pages.length > 1
-          ? getRow(page, sortMode, pages.length)
-          : new ActionRowBuilder().addComponents(
-              new ButtonBuilder()
-                .setCustomId('col_sort')
-                .setLabel(getSortButtonLabel(sortMode))
-                .setStyle(ButtonStyle.Primary)
-            );
 
       await interaction.update({
         embeds: [pages[page]],
-        components: [row],
+        components: [getRow(page, sortMode, rarityFilter, pages.length)],
       });
     });
 
