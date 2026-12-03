@@ -35,6 +35,54 @@ const TESTER_HUNT_SECONDS = 2;
 const NORMAL_HUNT_SECONDS = 6;
 const PREFIX = '.';
 
+const COMMAND_SHORTCUTS = {
+  // Hunting & Dragons
+  h: 'dragonhunt',
+  dh: 'dragonhunt',
+  hunt: 'dragonhunt',
+  pu: 'pickup',
+  col: 'collection',
+  box: 'collection',
+  drag: 'dragon',
+  dr: 'dragon',
+  d: 'dragon',
+  t: 'team',
+  f: 'feed',
+  rb: 'rebirth',
+  e: 'egg',
+  eggs: 'egg',
+  hatch: 'egg',
+
+  // Adventure & Combat
+  j: 'journey',
+  realm: 'journey',
+  b: 'battle',
+  duel: 'battle',
+
+  // Economy & Shop
+  bal: 'balance',
+  s: 'shop',
+  inv: 'inventory',
+  bag: 'inventory',
+  tr: 'trade',
+  sell: 'sell',
+  use: 'use',
+  equip: 'equip',
+  eq: 'equip',
+
+  // Profile, Rankings & Info
+  p: 'profile',
+  me: 'profile',
+  lb: 'leaderboard',
+  top: 'leaderboard',
+  q: 'quest',
+  ev: 'event',
+  hlp: 'help',
+  cmds: 'help',
+  ab: 'about',
+  cc: 'channelcmd',
+};
+
 const STATS_EMOJIS = { ping: '📡', community: '🌐', bio: '📜' };
 
 const EGG_RARITY_ODDS = [
@@ -283,6 +331,11 @@ function levenshteinDistance(a = '', b = '') {
 
 function getAllRegisteredCommandTriggers() {
   const triggers = new Set(['ping', 'botinfo']);
+  for (const [shortcut, target] of Object.entries(COMMAND_SHORTCUTS)) {
+    if (client.commands.has(target)) {
+      triggers.add(shortcut);
+    }
+  }
   for (const cmd of client.commands.values()) {
     if (cmd.name) triggers.add(String(cmd.name).toLowerCase());
     if (Array.isArray(cmd.aliases)) {
@@ -376,9 +429,9 @@ client.on('guildCreate', async (guild) => {
       .setDescription(
         `Track wild dragons, seal them with **Talismans**, and battle rival tamers!\n\n` +
           `**How to Start:**\n` +
-          `1️⃣ Type \`.dragonhunt\` or \`.dh\` to search for ${NORMAL_HUNT_SECONDS}s.\n` +
-          `2️⃣ Check \`.collection\` and \`.dragon <id>\` to inspect or feed.\n` +
-          `3️⃣ Set your squad with \`.team\` and try \`.journey\` or \`.battle\`.`
+          `1️⃣ Type \`.dragonhunt\`, \`.dh\`, or \`.h\` to search for ${NORMAL_HUNT_SECONDS}s.\n` +
+          `2️⃣ Check \`.col\` and \`.drag <id>\` to inspect or feed.\n` +
+          `3️⃣ Set your squad with \`.t\` and try \`.j\` or \`.b\`.`
       )
       .setFooter({ text: 'Prefix: . • Type .help or .about to begin' });
 
@@ -401,18 +454,18 @@ client.on('guildCreate', async (guild) => {
         await interaction.reply({
           content:
             `**How to Play:**\n` +
-            `• **Hunt (\`.dh\`):** Search for ${NORMAL_HUNT_SECONDS}s for a dragon or treasure.\n` +
-            `• **Train (\`.dragon <id>\`):** Feed up to Lv. 50 (+5% HP/ATK/DEF per level).\n` +
-            `• **Battle:** Build a 3-dragon \`.team\` for \`.journey\` or \`.battle\`.`,
+            `• **Hunt (\`.h\` / \`.dh\`):** Search for ${NORMAL_HUNT_SECONDS}s for a dragon or treasure.\n` +
+            `• **Train (\`.drag <id>\`):** Feed up to Lv. 50 (+5% HP/ATK/DEF per level).\n` +
+            `• **Battle:** Build a 3-dragon \`.t\` for \`.j\` (Journey) or \`.b\` (Battle).`,
           ephemeral: true,
         });
       } else if (interaction.customId === 'welcome_commands') {
         await interaction.reply({
           content:
-            `**Commands:**\n` +
-            `• **Hunt:** \`.dh\`, \`.pickup\`, \`.collection\`, \`.dragon\`, \`.dr\`\n` +
-            `• **Shop:** \`.bal\`, \`.shop\`, \`.buy\`, \`.inv\`, \`.trade\`\n` +
-            `• **Battle & Info:** \`.team\`, \`.journey\`, \`.battle\`, \`.profile\`, \`.about\`, \`.help\``,
+            `**Commands & Shortcuts:**\n` +
+            `• **Hunt:** \`.h\` (\`.dh\`), \`.pu\`, \`.col\`, \`.drag\` (\`.dr\`)\n` +
+            `• **Shop:** \`.bal\`, \`.s\` (\`.shop\`), \`.buy\`, \`.inv\`, \`.tr\`\n` +
+            `• **Battle & Info:** \`.t\` (\`.team\`), \`.j\` (\`.journey\`), \`.b\` (\`.battle\`), \`.p\`, \`.ab\`, \`.hlp\``,
           ephemeral: true,
         });
       }
@@ -489,8 +542,10 @@ client.on('messageCreate', async (message) => {
   }
 
   const args = message.content.slice(PREFIX.length).trim().split(/ +/);
-  const commandName = args.shift()?.toLowerCase();
-  if (!commandName) return;
+  const rawCommandName = args.shift()?.toLowerCase();
+  if (!rawCommandName) return;
+
+  const commandName = COMMAND_SHORTCUTS[rawCommandName] || rawCommandName;
 
   const isGuildStaff =
     Boolean(message.guild) && canManageGuildCommands(message.member);
@@ -580,7 +635,7 @@ client.on('messageCreate', async (message) => {
     );
 
   if (!command) {
-    const suggestion = findClosestCommandSuggestion(commandName);
+    const suggestion = findClosestCommandSuggestion(rawCommandName);
     if (suggestion) {
       await message.channel
         .send(`Oops! Do you mean \`${suggestion}\`?`)
@@ -605,7 +660,7 @@ client.on('messageCreate', async (message) => {
   try {
     await command.execute(message, args, client);
     const isHuntCommand =
-      command.name === 'dragonhunt' || ['dh', 'hunt'].includes(commandName);
+      command.name === 'dragonhunt' || ['dh', 'hunt', 'h'].includes(rawCommandName);
     await processPlayerProgression(
       message,
       message.author.id,
