@@ -924,9 +924,9 @@ module.exports = {
           nextU.coins = Number(nextU.coins || 0) + rewards.coins;
 
           if (rewards.foodDrop) {
-            nextU.food = nextU.food && typeof nextU.food === 'object' ? nextU.food : {};
+            nextU.items = nextU.items && typeof nextU.items === 'object' ? nextU.items : {};
             const fKey = rewards.foodDrop.key;
-            nextU.food[fKey] = Number(nextU.food[fKey] || 0) + rewards.foodDrop.qty;
+            nextU.items[fKey] = Number(nextU.items[fKey] || 0) + rewards.foodDrop.qty;
           }
 
           nextU.journey = nextU.journey && typeof nextU.journey === 'object' ? nextU.journey : {};
