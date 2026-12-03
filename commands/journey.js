@@ -847,245 +847,255 @@ module.exports = {
     });
 
     collector.on('collect', async (i) => {
-      user = getUser(userId);
-      const userDp = getUserRawDp(user);
-      const worldObj = WORLD_DATA[worldNum] || WORLD_DATA[1];
-      const st = getProgress(user, worldNum, worldObj);
-      const prevGate = getPrevWorldGate(user, worldNum);
-
-      if (i.customId === 'j_pick_npc') {
-        if (!prevGate.unlocked) {
-          selectedTarget = null;
-          focusText = '';
-          battleCard = null;
-          await i.update(render());
-          await i.followUp({
-            content: `Locked! Reach 100% progress in World ${prevGate.prevWorldNum} (${prevGate.prevPct}%) before fighting in World ${worldNum}.`,
-            ephemeral: true,
-          });
-          return;
+      try {
+        if (!i.deferred && !i.replied) {
+          await i.deferUpdate().catch(() => {});
         }
 
-        const idx = Number(String(i.values?.[0] || '').replace('npc_', ''));
-        if (idx > st.nextNpc) {
-          selectedTarget = null;
-          focusText = '';
-          battleCard = null;
-          await i.update(render());
-          await i.followUp({
-            content: `Locked! Defeat ${worldObj.npcs[st.nextNpc]} first.`,
-            ephemeral: true,
-          });
-          return;
-        }
-        battleCard = null;
-        selectedTarget = { kind: 'npc', idx, label: worldObj.npcs[idx] };
-        const roster = makeRoster(worldNum, idx, false);
-        const lines = roster
-          .map(
-            (d, n) =>
-              `${n + 1}. ${d.name} Lv.${d.level} | HP ${d.hp} | ATK ${d.atk} | DEF ${d.def} | SPD ${d.spd}`
-          )
-          .join('\n');
-        focusText = `**Selected NPC:** ${worldObj.npcs[idx]} (Higher SPD attacks first)\n${lines}`;
-        await i.update(render());
-        return;
-      }
+        user = getUser(userId);
+        const userDp = getUserRawDp(user);
+        const worldObj = WORLD_DATA[worldNum] || WORLD_DATA[1];
+        const st = getProgress(user, worldNum, worldObj);
+        const prevGate = getPrevWorldGate(user, worldNum);
 
-      if (i.customId === 'j_pick_boss') {
-        if (!prevGate.unlocked) {
-          selectedTarget = null;
-          focusText = '';
-          battleCard = null;
-          await i.update(render());
-          await i.followUp({
-            content: `Locked! Reach 100% progress in World ${prevGate.prevWorldNum} (${prevGate.prevPct}%) before fighting in World ${worldNum}.`,
-            ephemeral: true,
-          });
-          return;
-        }
-
-        const val = String(i.values?.[0] || '');
-        if (!st.allNpcs) {
-          selectedTarget = null;
-          await i.update(render());
-          await i.followUp({
-            content: `Locked! Defeat all ${worldObj.npcs.length} NPCs first.`,
-            ephemeral: true,
-          });
-          return;
-        }
-        if (val === 'boss_ult') {
-          if (!st.allBosses) {
+        if (i.customId === 'j_pick_npc') {
+          if (!prevGate.unlocked) {
             selectedTarget = null;
-            await i.update(render());
+            focusText = '';
+            battleCard = null;
+            await i.editReply(render()).catch(() => {});
             await i.followUp({
-              content: 'Locked! Defeat all previous bosses first.',
+              content: `Locked! Reach 100% progress in World ${prevGate.prevWorldNum} (${prevGate.prevPct}%) before fighting in World ${worldNum}.`,
               ephemeral: true,
-            });
+            }).catch(() => {});
+            return;
+          }
+
+          const idx = Number(String(i.values?.[0] || '').replace('npc_', ''));
+          if (idx > st.nextNpc) {
+            selectedTarget = null;
+            focusText = '';
+            battleCard = null;
+            await i.editReply(render()).catch(() => {});
+            await i.followUp({
+              content: `Locked! Defeat ${worldObj.npcs[st.nextNpc]} first.`,
+              ephemeral: true,
+            }).catch(() => {});
             return;
           }
           battleCard = null;
-          selectedTarget = { kind: 'ult', idx: 0, label: worldObj.ultimateBoss };
-          const roster = makeRoster(worldNum, worldObj.bosses.length, true);
+          selectedTarget = { kind: 'npc', idx, label: worldObj.npcs[idx] };
+          const roster = makeRoster(worldNum, idx, false);
           const lines = roster
             .map(
               (d, n) =>
                 `${n + 1}. ${d.name} Lv.${d.level} | HP ${d.hp} | ATK ${d.atk} | DEF ${d.def} | SPD ${d.spd}`
             )
             .join('\n');
-          focusText = `**Selected Ultimate Boss:** ${worldObj.ultimateBoss} (Higher SPD attacks first)\n${lines}`;
-          await i.update(render());
+          focusText = `**Selected NPC:** ${worldObj.npcs[idx]} (Higher SPD attacks first)\n${lines}`;
+          await i.editReply(render()).catch(() => {});
           return;
         }
 
-        const bIdx = Number(val.replace('boss_', ''));
-        if (bIdx > st.nextBoss) {
-          selectedTarget = null;
-          await i.update(render());
-          await i.followUp({
-            content: 'Locked! Defeat the previous boss first.',
-            ephemeral: true,
-          });
-          return;
-        }
-        battleCard = null;
-        selectedTarget = { kind: 'boss', idx: bIdx, label: worldObj.bosses[bIdx] };
-        const roster = makeRoster(worldNum, bIdx, true);
-        const lines = roster
-          .map(
-            (d, n) =>
-              `${n + 1}. ${d.name} Lv.${d.level} | HP ${d.hp} | ATK ${d.atk} | DEF ${d.def} | SPD ${d.spd}`
-          )
-          .join('\n');
-        focusText = `**Selected Boss:** ${worldObj.bosses[bIdx]} (Higher SPD attacks first)\n${lines}`;
-        await i.update(render());
-        return;
-      }
-
-      if (i.customId === 'j_fight') {
-        if (!prevGate.unlocked) {
-          selectedTarget = null;
-          await i.update(render());
-          await i.followUp({
-            content: `Locked! Reach 100% progress in World ${prevGate.prevWorldNum} (${prevGate.prevPct}%) before fighting in World ${worldNum}.`,
-            ephemeral: true,
-          });
-          return;
-        }
-        if (!selectedTarget) {
-          await i.reply({ content: 'Select an NPC or Boss first.', ephemeral: true });
-          return;
-        }
-        if (userDp < worldObj.reqDp) {
-          await i.reply({
-            content: `Need ${fmtDp(worldObj.reqDp)} for World ${worldNum} (Your DP: ${fmtDp(userDp)}).`,
-            ephemeral: true,
-          });
-          return;
-        }
-
-        const playerTeam = getPlayerTeamRoster(user);
-        if (playerTeam.length === 0) {
-          await i.reply({ content: 'You have no dragons to fight with.', ephemeral: true });
-          return;
-        }
-
-        const isBoss = selectedTarget.kind !== 'npc';
-        const enemyRoster = makeRoster(
-          worldNum,
-          selectedTarget.kind === 'ult' ? worldObj.bosses.length : selectedTarget.idx,
-          isBoss
-        );
-        const sim = simulateSpdBattle(playerTeam, enemyRoster);
-        const rewards = rollBattleRewards(worldNum, isBoss, sim.won);
-
-        updateUser(userId, (u) => {
-          const nextU = u && typeof u === 'object' ? u : {};
-          nextU.world = worldNum;
-          nextU.coins = Number(nextU.coins || 0) + rewards.coins;
-
-          if (rewards.foodDrop) {
-            nextU.items = nextU.items && typeof nextU.items === 'object' ? nextU.items : {};
-            const fKey = rewards.foodDrop.key;
-            nextU.items[fKey] = Number(nextU.items[fKey] || 0) + rewards.foodDrop.qty;
+        if (i.customId === 'j_pick_boss') {
+          if (!prevGate.unlocked) {
+            selectedTarget = null;
+            focusText = '';
+            battleCard = null;
+            await i.editReply(render()).catch(() => {});
+            await i.followUp({
+              content: `Locked! Reach 100% progress in World ${prevGate.prevWorldNum} (${prevGate.prevPct}%) before fighting in World ${worldNum}.`,
+              ephemeral: true,
+            }).catch(() => {});
+            return;
           }
 
-          nextU.journey = nextU.journey && typeof nextU.journey === 'object' ? nextU.journey : {};
-          const key = String(worldNum);
-          const curW =
-            nextU.journey[key] && typeof nextU.journey[key] === 'object'
-              ? { ...nextU.journey[key] }
-              : { defeatedNpcs: [], defeatedBosses: [], ultimateDefeated: false };
-
-          if (sim.won) {
-            if (selectedTarget.kind === 'npc') {
-              const set = new Set(Array.isArray(curW.defeatedNpcs) ? curW.defeatedNpcs : []);
-              set.add(Number(selectedTarget.idx));
-              curW.defeatedNpcs = Array.from(set).sort((a, b) => a - b);
-            } else if (selectedTarget.kind === 'boss') {
-              const set = new Set(Array.isArray(curW.defeatedBosses) ? curW.defeatedBosses : []);
-              set.add(Number(selectedTarget.idx));
-              curW.defeatedBosses = Array.from(set).sort((a, b) => a - b);
-            } else if (selectedTarget.kind === 'ult') {
-              curW.ultimateDefeated = true;
+          const val = String(i.values?.[0] || '');
+          if (!st.allNpcs) {
+            selectedTarget = null;
+            await i.editReply(render()).catch(() => {});
+            await i.followUp({
+              content: `Locked! Defeat all ${worldObj.npcs.length} NPCs first.`,
+              ephemeral: true,
+            }).catch(() => {});
+            return;
+          }
+          if (val === 'boss_ult') {
+            if (!st.allBosses) {
+              selectedTarget = null;
+              await i.editReply(render()).catch(() => {});
+              await i.followUp({
+                content: 'Locked! Defeat all previous bosses first.',
+                ephemeral: true,
+              }).catch(() => {});
+              return;
             }
+            battleCard = null;
+            selectedTarget = { kind: 'ult', idx: 0, label: worldObj.ultimateBoss };
+            const roster = makeRoster(worldNum, worldObj.bosses.length, true);
+            const lines = roster
+              .map(
+                (d, n) =>
+                  `${n + 1}. ${d.name} Lv.${d.level} | HP ${d.hp} | ATK ${d.atk} | DEF ${d.def} | SPD ${d.spd}`
+              )
+              .join('\n');
+            focusText = `**Selected Ultimate Boss:** ${worldObj.ultimateBoss} (Higher SPD attacks first)\n${lines}`;
+            await i.editReply(render()).catch(() => {});
+            return;
           }
 
-          nextU.journey[key] = curW;
-          return nextU;
-        });
+          const bIdx = Number(val.replace('boss_', ''));
+          if (bIdx > st.nextBoss) {
+            selectedTarget = null;
+            await i.editReply(render()).catch(() => {});
+            await i.followUp({
+              content: 'Locked! Defeat the previous boss first.',
+              ephemeral: true,
+            }).catch(() => {});
+            return;
+          }
+          battleCard = null;
+          selectedTarget = { kind: 'boss', idx: bIdx, label: worldObj.bosses[bIdx] };
+          const roster = makeRoster(worldNum, bIdx, true);
+          const lines = roster
+            .map(
+              (d, n) =>
+                `${n + 1}. ${d.name} Lv.${d.level} | HP ${d.hp} | ATK ${d.atk} | DEF ${d.def} | SPD ${d.spd}`
+            )
+            .join('\n');
+          focusText = `**Selected Boss:** ${worldObj.bosses[bIdx]} (Higher SPD attacks first)\n${lines}`;
+          await i.editReply(render()).catch(() => {});
+          return;
+        }
 
-        grantPlayerExp(userId, rewards.xp);
-        if (rewards.points > 0) adjustUserPoints(userId, rewards.points);
+        if (i.customId === 'j_fight') {
+          if (!prevGate.unlocked) {
+            selectedTarget = null;
+            await i.editReply(render()).catch(() => {});
+            await i.followUp({
+              content: `Locked! Reach 100% progress in World ${prevGate.prevWorldNum} (${prevGate.prevPct}%) before fighting in World ${worldNum}.`,
+              ephemeral: true,
+            }).catch(() => {});
+            return;
+          }
+          if (!selectedTarget) {
+            await i.followUp({ content: 'Select an NPC or Boss first.', ephemeral: true }).catch(() => {});
+            return;
+          }
+          if (userDp < worldObj.reqDp) {
+            await i.followUp({
+              content: `Need ${fmtDp(worldObj.reqDp)} for World ${worldNum} (Your DP: ${fmtDp(userDp)}).`,
+              ephemeral: true,
+            }).catch(() => {});
+            return;
+          }
 
-        battleCard = {
-          won: sim.won,
-          isBoss,
-          targetLabel: selectedTarget.label,
-          rows: sim.rows,
-          coins: rewards.coins,
-          xp: rewards.xp,
-          foodDrop: rewards.foodDrop,
-          points: rewards.points,
-        };
-        selectedTarget = null;
-        focusText = '';
-        await i.update(render());
-        return;
-      }
+          const playerTeam = getPlayerTeamRoster(user);
+          if (playerTeam.length === 0) {
+            await i.followUp({ content: 'You have no dragons to fight with.', ephemeral: true }).catch(() => {});
+            return;
+          }
 
-      if (i.customId === 'j_retreat') {
-        selectedTarget = null;
-        focusText = '';
-        battleCard = null;
-        await i.update(render());
-        return;
-      }
+          const isBoss = selectedTarget.kind !== 'npc';
+          const enemyRoster = makeRoster(
+            worldNum,
+            selectedTarget.kind === 'ult' ? worldObj.bosses.length : selectedTarget.idx,
+            isBoss
+          );
+          const sim = simulateSpdBattle(playerTeam, enemyRoster);
+          const rewards = rollBattleRewards(worldNum, isBoss, sim.won);
 
-      if (i.customId === 'j_prev') {
-        worldNum = Math.max(1, worldNum - 1);
-        updateUser(userId, (u) => {
-          u.world = worldNum;
-          return u;
-        });
-        selectedTarget = null;
-        focusText = '';
-        battleCard = null;
-        await i.update(render());
-        return;
-      }
+          updateUser(userId, (u) => {
+            const nextU = u && typeof u === 'object' ? u : {};
+            nextU.world = worldNum;
+            nextU.coins = Number(nextU.coins || 0) + rewards.coins;
 
-      if (i.customId === 'j_next') {
-        worldNum = Math.min(10, worldNum + 1);
-        updateUser(userId, (u) => {
-          u.world = worldNum;
-          return u;
-        });
-        selectedTarget = null;
-        focusText = '';
-        battleCard = null;
-        await i.update(render());
+            if (rewards.foodDrop) {
+              nextU.items = nextU.items && typeof nextU.items === 'object' ? nextU.items : {};
+              const fKey = rewards.foodDrop.key;
+              nextU.items[fKey] = Number(nextU.items[fKey] || 0) + rewards.foodDrop.qty;
+            }
+
+            nextU.journey = nextU.journey && typeof nextU.journey === 'object' ? nextU.journey : {};
+            const key = String(worldNum);
+            const curW =
+              nextU.journey[key] && typeof nextU.journey[key] === 'object'
+                ? { ...nextU.journey[key] }
+                : { defeatedNpcs: [], defeatedBosses: [], ultimateDefeated: false };
+
+            if (sim.won) {
+              if (selectedTarget.kind === 'npc') {
+                const set = new Set(Array.isArray(curW.defeatedNpcs) ? curW.defeatedNpcs : []);
+                set.add(Number(selectedTarget.idx));
+                curW.defeatedNpcs = Array.from(set).sort((a, b) => a - b);
+              } else if (selectedTarget.kind === 'boss') {
+                const set = new Set(Array.isArray(curW.defeatedBosses) ? curW.defeatedBosses : []);
+                set.add(Number(selectedTarget.idx));
+                curW.defeatedBosses = Array.from(set).sort((a, b) => a - b);
+              } else if (selectedTarget.kind === 'ult') {
+                curW.ultimateDefeated = true;
+              }
+            }
+
+            nextU.journey[key] = curW;
+            return nextU;
+          });
+
+          grantPlayerExp(userId, rewards.xp);
+          if (rewards.points > 0) adjustUserPoints(userId, rewards.points);
+
+          battleCard = {
+            won: sim.won,
+            isBoss,
+            targetLabel: selectedTarget.label,
+            rows: sim.rows,
+            coins: rewards.coins,
+            xp: rewards.xp,
+            foodDrop: rewards.foodDrop,
+            points: rewards.points,
+          };
+          selectedTarget = null;
+          focusText = '';
+          await i.editReply(render()).catch(() => {});
+          return;
+        }
+
+        if (i.customId === 'j_retreat') {
+          selectedTarget = null;
+          focusText = '';
+          battleCard = null;
+          await i.editReply(render()).catch(() => {});
+          return;
+        }
+
+        if (i.customId === 'j_prev') {
+          worldNum = Math.max(1, worldNum - 1);
+          updateUser(userId, (u) => {
+            u.world = worldNum;
+            return u;
+          });
+          selectedTarget = null;
+          focusText = '';
+          battleCard = null;
+          await i.editReply(render()).catch(() => {});
+          return;
+        }
+
+        if (i.customId === 'j_next') {
+          worldNum = Math.min(10, worldNum + 1);
+          updateUser(userId, (u) => {
+            u.world = worldNum;
+            return u;
+          });
+          selectedTarget = null;
+          focusText = '';
+          battleCard = null;
+          await i.editReply(render()).catch(() => {});
+        }
+      } catch (err) {
+        if (err?.code !== 10062) {
+          console.error('Journey collector error:', err);
+        }
       }
     });
 
