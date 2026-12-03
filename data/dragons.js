@@ -1,4 +1,3 @@
-
 const RARITIES = {
   COMMON: {
     key: 'COMMON',
@@ -98,16 +97,16 @@ const SHINY_ICON = '✨';
 const LUNAR_ICON = '<a:Lunaricon:1577478678466535484>';
 const BETA_ICON = '<a:Beta:1577345546702815293>';
 
-// Nerfed TPS roll brackets (10% - 100%)
+// Custom TPS roll brackets (10% - 100%)
 const NERFED_TPS_BRACKETS = [
-  { minTps: 10.0, maxTps: 30.9, weight: 45.0 },
-  { minTps: 31.9, maxTps: 55.9, weight: 25.0 },
-  { minTps: 56.9, maxTps: 65.9, weight: 18.0 },
-  { minTps: 66.9, maxTps: 75.9, weight: 12.0 },
-  { minTps: 76.9, maxTps: 84.9, weight: 5.2 },
-  { minTps: 85.9, maxTps: 93.9, weight: 1.2 },
-  { minTps: 94.9, maxTps: 98.9, weight: 0.5 },
-  { minTps: 99.1, maxTps: 100.0, weight: 0.16 },
+  { minTps: 10.0, maxTps: 30.9, weight: 45 },
+  { minTps: 31.0, maxTps: 39.9, weight: 35 },
+  { minTps: 40.0, maxTps: 55.9, weight: 25 },
+  { minTps: 56.0, maxTps: 65.9, weight: 15 },
+  { minTps: 66.0, maxTps: 75.9, weight: 1 },
+  { minTps: 76.0, maxTps: 89.9, weight: 0.55 },
+  { minTps: 90.0, maxTps: 95.9, weight: 0.15 },
+  { minTps: 96.0, maxTps: 100.0, weight: 0.1 },
 ];
 
 const DRAGONS = [
