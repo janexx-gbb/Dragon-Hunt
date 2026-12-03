@@ -22,6 +22,7 @@ const {
   DRAGONS,
   rollDragonStats,
   getDragonTpsPercentage,
+  formatDragonDisplayName,
 } = require('../data/dragons');
 const {
   EVENT_DURATION_DAYS,
@@ -82,8 +83,8 @@ function parseDurationMs(raw) {
     hr: 60 * 60 * 1000,
     d: 24 * 60 * 60 * 1000,
     day: 24 * 60 * 60 * 1000,
-    w: 7 * 24 * 60 * 60 * 1000,
-    wk: 7 * 24 * 60 * 60 * 1000,
+    w: 7 * 24 * 24 * 60 * 60 * 1000,
+    wk: 7 * 24 * 24 * 60 * 60 * 1000,
   };
 
   const ms = amount * multipliers[unit];
@@ -210,7 +211,8 @@ function buildDragonCatalogView(page = 1, filterKey = 'ALL', sortMode = 'rarity'
     slice.length > 0
       ? slice.map((d) => {
           const rIcon = RARITIES[d.rarity]?.icon || '';
-          return `\`ID: ${d.id}\` ${d.icon} **${d.name}** ${rIcon}`;
+          const previewName = formatDragonDisplayName(d);
+          return `\`ID: ${d.id}\` ${d.icon} **${previewName}** ${rIcon}`;
         })
       : [`No dragon species found for filter **${filterLabel}**.`];
 
@@ -222,7 +224,7 @@ function buildDragonCatalogView(page = 1, filterKey = 'ALL', sortMode = 'rarity'
         lines.join('\n')
     )
     .setFooter({
-      text: `Page ${safePage}/${totalPages} • Usage: .admin givedragon <username|7-digit-id> <dragon-id>`,
+      text: `Page ${safePage}/${totalPages} • Usage: .admin givedragon <username|7-digit-id> <dragon-id> [shiny] [lunar]`,
     });
 
   const row = new ActionRowBuilder().addComponents(
@@ -261,6 +263,31 @@ function findDragonSpecies(query) {
   );
 }
 
+function parseGiveDragonArgs(rawTokens) {
+  const tokens = [...rawTokens];
+  let wantShiny = false;
+  let wantLunar = false;
+
+  while (tokens.length > 0) {
+    const last = String(tokens[tokens.length - 1] || '').toLowerCase();
+    if (last === 'shiny') {
+      wantShiny = true;
+      tokens.pop();
+    } else if (last === 'lunar') {
+      wantLunar = true;
+      tokens.pop();
+    } else {
+      break;
+    }
+  }
+
+  return {
+    dragonQuery: tokens.join(' ').trim(),
+    wantShiny,
+    wantLunar,
+  };
+}
+
 module.exports = {
   name: 'admin',
   aliases: ['adm', 'mod'],
@@ -283,7 +310,7 @@ module.exports = {
         .setDescription(
           `**Bot Status:** ${statusBadge}\n\n` +
             '• `.admin givedragon` — View the list of Dragons and their IDs\n' +
-            '• `.admin givedragon <user|7-digit-id> <dragon-id>` — Give a dragon to a player\n' +
+            '• `.admin givedragon <user|7-digit-id> <dragon-id> [shiny] [lunar]` — Give a dragon to a player\n' +
             '• `.admin givecoins <user|7-digit-id> <amount>` — Add or deduct Dragon Coins\n' +
             '• `.admin giveshards <user|7-digit-id> <amount>` — Add or deduct Shards\n' +
             '• `.admin setpoints <user|7-digit-id> <amount>` — Set a player\'s exact Rank Points\n' +
@@ -402,9 +429,9 @@ module.exports = {
     // 1. .admin givedragon
     if (sub === 'givedragon') {
       const targetArg = args[1];
-      const dragonArg = args.slice(2).join(' ').trim();
+      const { dragonQuery, wantShiny, wantLunar } = parseGiveDragonArgs(args.slice(2));
 
-      if (!targetArg || !dragonArg) {
+      if (!targetArg || !dragonQuery) {
         let currentPage =
           /^\d+$/.test(String(targetArg || '')) && Number(targetArg) <= 20
             ? Number(targetArg)
@@ -462,11 +489,11 @@ module.exports = {
         );
       }
 
-      const species = findDragonSpecies(dragonArg);
+      const species = findDragonSpecies(dragonQuery);
       if (!species) {
         const catalogView = buildDragonCatalogView(1, 'ALL', 'rarity');
         catalogView.embed.setTitle(
-          `❌ Dragon "${dragonArg}" not found — Available Dragon IDs:`
+          `❌ Dragon "${dragonQuery}" not found — Available Dragon IDs:`
         );
         return message.reply({
           embeds: [catalogView.embed],
@@ -475,18 +502,49 @@ module.exports = {
       }
 
       const isBetaSpecies = String(species.id) === 'beta_dragon' || Boolean(species.hasBetaBadge);
-      const rolledStats = rollDragonStats(species.rarity, 1, isBetaSpecies);
+      const isShiny = Boolean(wantShiny || isBetaSpecies);
+      const isLunar = Boolean(wantLunar);
+      const rolledStats = rollDragonStats(species.rarity, 1, isBetaSpecies, 0, isLunar);
       const tps = getDragonTpsPercentage({
         rarity: species.rarity,
         baseStats: rolledStats,
       });
       const rarityObj = RARITIES[species.rarity] || RARITIES.COMMON;
 
-      const result = addDragonToUser(target.discordId, species, rolledStats, isBetaSpecies, {
+      const result = addDragonToUser(target.discordId, species, rolledStats, isShiny, {
         betaBadge: isBetaSpecies,
       });
+
+      updateUser(target.discordId, (u) => {
+        const found = Array.isArray(u.dragons)
+          ? u.dragons.find((d) => Number(d.id) === Number(result.dragon.id))
+          : null;
+        if (found) {
+          found.shiny = isShiny;
+          found.lunar = isLunar;
+          if (species.animeTag || species.animeEvent) {
+            found.animeTag = true;
+            found.animeEvent = true;
+          }
+          if (isBetaSpecies) {
+            found.betaBadge = true;
+          }
+        }
+        return u;
+      });
+
+      const grantedDragon = {
+        ...result.dragon,
+        shiny: isShiny,
+        lunar: isLunar,
+        animeTag: Boolean(species.animeTag || species.animeEvent),
+        animeEvent: Boolean(species.animeTag || species.animeEvent),
+        betaBadge: isBetaSpecies,
+      };
+      const displayGrantedName = formatDragonDisplayName(grantedDragon);
+
       return message.reply(
-        `✅ Gave ${species.icon} **${species.name}** ${rarityObj.icon} (\`ID: ${species.id}\`) to **${target.displayName}** (\`User ID: ${target.user.userCode}\`)!\n` +
+        `✅ Gave ${species.icon} **${displayGrantedName}** ${rarityObj.icon} (\`ID: ${species.id}\`) to **${target.displayName}** (\`User ID: ${target.user.userCode}\`)!\n` +
           `• **Instance:** #${result.dragon.id} • **TPS:** ${tps}%\n` +
           `• **HP:** ${rolledStats.hp} | **ATK:** ${rolledStats.atk} | **DEF:** ${rolledStats.def} | **SPD:** ${rolledStats.spd}`
       );
