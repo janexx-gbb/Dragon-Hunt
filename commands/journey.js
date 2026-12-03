@@ -6,18 +6,27 @@ const {
   ButtonBuilder,
   ButtonStyle,
   EmbedBuilder,
+  StringSelectMenuBuilder,
+  StringSelectMenuOptionBuilder,
 } = require('discord.js');
-const { getUser } = require('../utils/database');
+const {
+  getUser,
+  computeTotalDragonPowerRaw,
+  formatDragonPower,
+} = require('../utils/database');
+const { DRAGONS, RARITIES, getScaledStats } = require('../data/dragons');
+
+const MAX_DRAGON_LEVEL = 50;
 
 const WORLD_DATA = {
   1: {
     name: 'The Journey Begins',
-    reqPower: 1000,
+    reqDp: 1000,
     image: 'journeybegin_vein.png',
     color: 0x2ecc71,
     description:
-      'Welcoming landscapes with wooden houses, flowing rivers, and hidden caves where ' +
-      'deeper forest paths reveal ancient traces and dangerous creatures.',
+      'Welcoming landscapes with wooden houses, flowing rivers, and hidden caves ' +
+      'with ancient traces and dangerous creatures.',
     npcs: [
       'Aldrich', 'Elowen', 'Gareth', 'Mira', 'Thorne',
       'Lyra', 'Cedric', 'Finnia', 'Seraphine', 'Erwin',
@@ -27,12 +36,12 @@ const WORLD_DATA = {
   },
   2: {
     name: 'Training Hall',
-    reqPower: 15000,
+    reqDp: 15000,
     image: 'traininghall_vein.png',
     color: 0x3498db,
     description:
-      'Ancient statues of legendary heroes watch over every corridor as strong instructors ' +
-      'test adventurers before allowing entry to higher realms.',
+      'Ancient statues of legendary heroes line the corridors while strong ' +
+      'instructors test adventurers before higher realms.',
     npcs: [
       'Soren', 'Ryuzen', 'Valeria', 'Darius', 'Kenjiro',
       'Sylas', 'Brutus', 'Elysia', 'Magnus', 'Renji',
@@ -42,12 +51,12 @@ const WORLD_DATA = {
   },
   3: {
     name: 'Into Sakura',
-    reqPower: 50000,
+    reqDp: 50000,
     image: 'sakura_vein.png',
     color: 0xe91e63,
     description:
-      'Beneath cherry blossoms lies a forgotten curse where spirits roam, shrines hold ' +
-      'mysteries, and corrupted guardians defend sacred grounds.',
+      'Beneath cherry blossoms lies a forgotten curse where spirits roam and ' +
+      'corrupted guardians protect sacred grounds.',
     npcs: [
       'Haruki', 'Akemi', 'Takamori', 'Yuna', 'Kaito',
       'Hoshiko', 'Ren', 'Miyako', 'Shiro', 'Kazuhiko',
@@ -57,12 +66,12 @@ const WORLD_DATA = {
   },
   4: {
     name: 'No Wayfinder',
-    reqPower: 85000,
+    reqDp: 85000,
     image: 'BloodArena_vein.png',
     color: 0xc0392b,
     description:
-      'Under a shifting crimson sky, a blood-stained path crosses a forgotten arena with ' +
-      'ancient trails and secrets left behind by forgotten gods.',
+      'Under a shifting crimson sky, a blood-stained path crosses a forgotten ' +
+      'arena holding secrets of forgotten gods.',
     npcs: [
       'Veyron', 'Nyxara', 'Eldrin', 'Kael', 'Morwen',
       'Zarek', 'Isolde', 'Fenric', 'Oryn', 'Xandros',
@@ -72,12 +81,12 @@ const WORLD_DATA = {
   },
   5: {
     name: 'Shadow to Reality',
-    reqPower: 125000,
+    reqDp: 125000,
     image: 'Shadow_vein.png',
     color: 0x6c3483,
     description:
-      'This realm reflects deep fears and memories, shifting between peaceful scenes and ' +
-      'terrifying nightmares.',
+      'This realm reflects deep fears and memories, shifting between peaceful ' +
+      'scenes and terrifying nightmares.',
     npcs: [
       'Umbriel', 'Vesper', 'Lucien', 'Morrigan', 'Azrael',
       'Selene', 'Draven', 'Noctis', 'Erebos', 'Althea',
@@ -87,12 +96,12 @@ const WORLD_DATA = {
   },
   6: {
     name: 'Path Of Manila',
-    reqPower: 185000,
+    reqDp: 185000,
     image: 'pathofmanila_vien.png',
     color: 0xf39c12,
     description:
-      'Fantasy Manila blends Filipino culture, historic architecture, tropical wilds, and ' +
-      'magic tech over a jungle hiding lost kingdom treasures.',
+      'Fantasy Manila blends Filipino culture, historic architecture, tropical ' +
+      'wilds, and magic tech over a lost kingdom.',
     npcs: [
       'Rajah Amihan', 'Lakandula', 'Mayari', 'Bagwis Warrior', 'Tala',
       'Datu Kalasag', 'Lakan Bayani', 'Aling Sinta', 'Gat Salazar', 'Diwata Lira',
@@ -102,12 +111,12 @@ const WORLD_DATA = {
   },
   7: {
     name: 'Dungeon Master',
-    reqPower: 250000,
+    reqDp: 250000,
     image: 'dungeonbosa_vein.png',
     color: 0x7f8c8d,
     description:
-      'At the heart of this underground kingdom sits the Master Chamber where the Dungeon ' +
-      'Master commands every creature and trial.',
+      'At the heart of this underground kingdom sits the Master Chamber where ' +
+      'the Dungeon Master commands every trial.',
     npcs: [
       'Grimwald', 'Valtor', 'Ragnor', 'Selvara', 'Dreadric',
       'Kaelith', 'Mordain', 'Thalric', 'Ebon', 'Zariel',
@@ -117,12 +126,12 @@ const WORLD_DATA = {
   },
   8: {
     name: 'God Or Dragons',
-    reqPower: 400000,
+    reqDp: 400000,
     image: 'Godofdragons_vein.png',
     color: 0xd35400,
     description:
-      'Ancient gods and colossal dragons clash across towering peaks bridging heaven and ' +
-      'mortal lands.',
+      'Ancient gods and colossal dragons clash across towering peaks bridging ' +
+      'heaven and mortal lands.',
     npcs: [
       'Aetherion', 'Drakmor', 'Seraphiel', 'Vyrak', 'Ignara',
       'Zephyra', 'Thundros', 'Elyndra', 'Kaelzor', 'Orpheon',
@@ -132,12 +141,12 @@ const WORLD_DATA = {
   },
   9: {
     name: 'Realms',
-    reqPower: 730000,
+    reqDp: 730000,
     image: 'realms_vein.png',
     color: 0x16a085,
     description:
-      'Dimension portals link separate worlds while collapsing realm balance threatens the ' +
-      'entire multiverse.',
+      'Dimension portals link separate worlds while collapsing realm balance ' +
+      'threatens the entire multiverse.',
     npcs: [
       'Chronos', 'Auralis', 'Vexor', 'Eclipsa', 'Solarius',
       'Nythera', 'Kaelion', 'Astrion', 'Velmora', 'Zerion',
@@ -147,11 +156,11 @@ const WORLD_DATA = {
   },
   10: {
     name: 'The 7 God of Universe',
-    reqPower: 1000000,
+    reqDp: 1000000,
     image: 'thefinal_vein.png',
     color: 0xf1c40f,
     description:
-      'Around the Divine Throne seven gods keep cosmic balance until an ancient prophecy ' +
+      'Around the Divine Throne seven gods keep cosmic balance until prophecy ' +
       'warns of betrayal threatening all existence.',
     npcs: [
       'Elythar', 'Solmira', 'Astravon', 'Chroniel', 'Vaelori',
@@ -170,284 +179,249 @@ const WORLD_DATA = {
   },
 };
 
-function fmtPower(num) {
-  const n = Number(num || 0);
-  if (n >= 1000000) return `${(n / 1000000).toFixed(n % 1000000 === 0 ? 0 : 1)}M`;
-  if (n >= 1000) return `${(n / 1000).toFixed(n % 1000 === 0 ? 0 : 1)}K`;
-  return String(n);
+function getUserRawDp(user) {
+  const fromUser = Number(user?.totalDragonPower);
+  if (Number.isFinite(fromUser) && fromUser > 0) return fromUser;
+  return Number(computeTotalDragonPowerRaw(user) || 0);
 }
 
-function loadDragonPool() {
-  const files = [
-    path.join(__dirname, '../data/dragons.json'),
-    path.join(__dirname, '../utils/dragons.json'),
-    path.join(__dirname, '../dragons.json'),
-  ];
-  for (const fp of files) {
-    if (!fs.existsSync(fp)) continue;
-    try {
-      const raw = JSON.parse(fs.readFileSync(fp, 'utf8'));
-      const list = Array.isArray(raw) ? raw : Array.isArray(raw?.dragons) ? raw.dragons : [];
-      const clean = list.filter((d) => d && (d.name || d.id));
-      if (clean.length > 0) return clean;
-    } catch (_) {
-      // Ignore malformed file and use fallback
-    }
-  }
-  return [
-    { name: 'Ember Drake', baseHp: 120, baseAtk: 25, baseDef: 15, baseSpd: 20 },
-    { name: 'Tide Serpent', baseHp: 130, baseAtk: 22, baseDef: 18, baseSpd: 24 },
-    { name: 'Stone Wyvern', baseHp: 160, baseAtk: 20, baseDef: 25, baseSpd: 10 },
-    { name: ' Gale Basilisk', baseHp: 110, baseAtk: 28, baseDef: 12, baseSpd: 32 },
-  ];
+function fmtDp(raw) {
+  return `${formatDragonPower(raw)} DP`;
 }
 
-function seededRand(seed) {
+function randSeed(seed) {
   const x = Math.sin(seed * 9301 + 49297) * 233280;
   return x - Math.floor(x);
 }
 
-function randRange(seed, min, max) {
-  return min + Math.floor(seededRand(seed) * (max - min + 1));
+function getEnemyPool() {
+  const spawnable = DRAGONS.filter((d) => !d.betaOnly && Number(d.spawnChance || 0) > 0);
+  return spawnable.length > 0 ? spawnable : DRAGONS;
 }
 
-function generateEnemyRoster(worldNum, npcIndex, isBoss, bossIndex = 0) {
-  const pool = loadDragonPool();
-  const worldScale = Math.pow(1.48, Math.max(0, worldNum - 1));
-  const stageScale = isBoss ? 1.35 + bossIndex * 0.12 : 1 + npcIndex * 0.04;
-  const baseSeed = worldNum * 10000 + (isBoss ? 5000 + bossIndex * 100 : npcIndex * 100);
-  const count = isBoss ? 3 : 2 + (npcIndex % 2);
-  const roster = [];
+function makeRoster(worldNum, stageIdx, isBoss) {
+  const pool = getEnemyPool();
+  const baseSeed = worldNum * 10000 + (isBoss ? 5000 + stageIdx * 100 : stageIdx * 100);
+  const count = isBoss ? 3 : 2 + (stageIdx % 2);
+  const out = [];
 
   for (let i = 0; i < count; i += 1) {
     const s = baseSeed + i * 37;
-    const tpl = pool[randRange(s + 1, 0, pool.length - 1)];
-    const name = tpl.name || `Dragon #${tpl.id || i + 1}`;
-    const level = Math.max(1, Math.round((worldNum * 8 + npcIndex * 2 + (isBoss ? 10 : 0)) * (0.9 + seededRand(s + 2) * 0.25)));
+    const tpl = pool[Math.floor(randSeed(s + 1) * pool.length)];
+    const rKey = RARITIES[tpl.rarity] ? tpl.rarity : 'COMMON';
+    const rStats = RARITIES[rKey].stats;
 
-    const hpMult = 0.8 + seededRand(s + 3) * 0.45;
-    const atkMult = 0.8 + seededRand(s + 4) * 0.45;
-    const defMult = 0.8 + seededRand(s + 5) * 0.45;
+    const lvMin = Math.min(MAX_DRAGON_LEVEL, Math.max(1, worldNum * 4 + (isBoss ? 8 : 0)));
+    const lvMax = Math.min(MAX_DRAGON_LEVEL, Math.max(lvMin, lvMin + 6));
+    const level = lvMin + Math.floor(randSeed(s + 2) * (lvMax - lvMin + 1));
 
-    // Some dragons intentionally get low speed so turn order depends on SPD
-    const lowSpdRoll = seededRand(s + 6);
-    const spdMult = lowSpdRoll < 0.35 ? 0.35 + seededRand(s + 7) * 0.3 : 0.8 + seededRand(s + 7) * 0.55;
+    const worldBoost = 1 + (worldNum - 1) * 0.25 + (isBoss ? 0.35 + stageIdx * 0.08 : 0);
+    const rollRange = ({ min, max }) => {
+      const lo = Number(min ?? 10);
+      const hi = Number(max ?? lo);
+      const t = 0.25 + randSeed(s + 3) * 0.75;
+      return Math.max(1, Math.round((lo + (hi - lo) * t) * worldBoost));
+    };
 
-    const baseHp = Number(tpl.baseHp || tpl.hp || 100);
-    const baseAtk = Number(tpl.baseAtk || tpl.atk || 20);
-    const baseDef = Number(tpl.baseDef || tpl.def || 15);
-    const baseSpd = Number(tpl.baseSpd || tpl.spd || 20);
+    const spdRoll = randSeed(s + 6);
+    const spdFactor = spdRoll < 0.35 ? 0.25 + randSeed(s + 7) * 0.3 : 0.65 + randSeed(s + 7) * 0.5;
+    const baseSpd = Math.max(
+      1,
+      Math.round((rStats.spd.min + (rStats.spd.max - rStats.spd.min) * spdFactor) * (1 + (worldNum - 1) * 0.1))
+    );
 
-    const hp = Math.max(20, Math.round(baseHp * worldScale * stageScale * hpMult));
-    const atk = Math.max(5, Math.round(baseAtk * worldScale * stageScale * atkMult));
-    const def = Math.max(3, Math.round(baseDef * worldScale * stageScale * defMult));
-    const spd = Math.max(5, Math.round(baseSpd * (0.85 + worldNum * 0.12) * spdMult));
-    const power = Math.round(hp * 0.5 + atk * 3.2 + def * 2.1 + spd * 2.4);
+    const scaled = getScaledStats({
+      level,
+      rebirths: Math.min(5, Math.floor((worldNum - 1) / 2)),
+      baseStats: {
+        hp: rollRange(rStats.hp),
+        atk: rollRange(rStats.atk),
+        def: rollRange(rStats.def),
+        spd: baseSpd,
+      },
+    });
 
-    roster.push({ name, level, hp, atk, def, spd, power });
+    out.push({
+      name: tpl.name,
+      level,
+      hp: scaled.hp,
+      atk: scaled.atk,
+      def: scaled.def,
+      spd: scaled.spd,
+    });
   }
 
-  // Sort highest SPD first so turn order is clear
-  roster.sort((a, b) => b.spd - a.spd);
-  return roster;
+  return out.sort((a, b) => b.spd - a.spd);
 }
 
-function getUserPower(user) {
-  if (Number(user?.dragonPower || user?.power || 0) > 0) {
-    return Number(user.dragonPower || user.power);
-  }
-  const dragons = Array.isArray(user?.dragons) ? user.dragons : [];
-  const teamIds = Array.isArray(user?.team) ? user.team : [];
-  const active = teamIds.length > 0
-    ? dragons.filter((d) => teamIds.some((id) => Number(id) === Number(d.id)))
-    : dragons.slice(0, 3);
-  return active.reduce((sum, d) => {
-    const atk = Number(d.atk || d.attack || 10);
-    const hp = Number(d.hp || 50);
-    const def = Number(d.def || d.defense || 10);
-    const spd = Number(d.spd || d.speed || 10);
-    const lv = Number(d.level || 1);
-    return sum + Math.round((atk * 3 + hp * 0.4 + def * 2 + spd * 2) * (1 + lv * 0.05));
-  }, 0);
-}
-
-function resolveWorldImage(fileName) {
+function getImage(fileName) {
   if (!fileName) return null;
   const dirs = [
     path.join(__dirname, '../assets/journey'),
     path.join(__dirname, '../assets'),
     path.join(__dirname, '../images'),
   ];
-  for (const dir of dirs) {
-    const exact = path.join(dir, fileName);
+  for (const d of dirs) {
+    const exact = path.join(d, fileName);
     if (fs.existsSync(exact)) return new AttachmentBuilder(exact, { name: fileName });
-    if (fs.existsSync(dir)) {
-      const found = fs.readdirSync(dir).find((f) => f.toLowerCase() === fileName.toLowerCase());
-      if (found) return new AttachmentBuilder(path.join(dir, found), { name: found });
+    if (fs.existsSync(d)) {
+      const hit = fs.readdirSync(d).find((f) => f.toLowerCase() === fileName.toLowerCase());
+      if (hit) return new AttachmentBuilder(path.join(d, hit), { name: hit });
     }
   }
   return null;
 }
 
 function getProgress(user, worldNum, worldObj) {
-  const wState = user?.journey?.[String(worldNum)] || {};
-  const defeatedNpcs = new Set(
-    (Array.isArray(wState.defeatedNpcs) ? wState.defeatedNpcs : [])
+  const st = user?.journey?.[String(worldNum)] || {};
+  const defNpcs = new Set(
+    (Array.isArray(st.defeatedNpcs) ? st.defeatedNpcs : [])
       .map(Number)
       .filter((n) => Number.isInteger(n) && n >= 0 && n < worldObj.npcs.length)
   );
-
   let nextNpc = 0;
-  while (nextNpc < worldObj.npcs.length && defeatedNpcs.has(nextNpc)) nextNpc += 1;
+  while (nextNpc < worldObj.npcs.length && defNpcs.has(nextNpc)) nextNpc += 1;
 
-  const allNpcsDone = defeatedNpcs.size >= worldObj.npcs.length;
-  const defeatedBosses = new Set(
-    (Array.isArray(wState.defeatedBosses) ? wState.defeatedBosses : [])
+  const allNpcs = defNpcs.size >= worldObj.npcs.length;
+  const defBosses = new Set(
+    (Array.isArray(st.defeatedBosses) ? st.defeatedBosses : [])
       .map(Number)
       .filter((b) => Number.isInteger(b) && b >= 0 && b < worldObj.bosses.length)
   );
-
   let nextBoss = 0;
-  while (nextBoss < worldObj.bosses.length && defeatedBosses.has(nextBoss)) nextBoss += 1;
+  while (nextBoss < worldObj.bosses.length && defBosses.has(nextBoss)) nextBoss += 1;
 
-  const allBossesDone = defeatedBosses.size >= worldObj.bosses.length;
-  const ultDone = Boolean(wState.ultimateDefeated);
+  const allBosses = defBosses.size >= worldObj.bosses.length;
+  const ultDone = Boolean(st.ultimateDefeated);
   const total = worldObj.npcs.length + worldObj.bosses.length + (worldObj.ultimateBoss ? 1 : 0);
-  const done = defeatedNpcs.size + defeatedBosses.size + (worldObj.ultimateBoss && ultDone ? 1 : 0);
+  const done = defNpcs.size + defBosses.size + (worldObj.ultimateBoss && ultDone ? 1 : 0);
   const pct = total > 0 ? Math.round((done / total) * 100) : 0;
 
-  return { defeatedNpcs, nextNpc, allNpcsDone, defeatedBosses, nextBoss, allBossesDone, ultDone, pct };
+  return { defNpcs, nextNpc, allNpcs, defBosses, nextBoss, allBosses, ultDone, pct };
 }
 
-function formatRosterLines(roster) {
-  return roster
-    .map((d, i) => `${i + 1}. ${d.name} Lv.${d.level} | HP ${d.hp} | ATK ${d.atk} | DEF ${d.def} | SPD ${d.spd}`)
-    .join('\n');
-}
-
-function buildOverviewEmbed(worldNum, worldObj, st, userPower) {
-  const att = resolveWorldImage(worldObj.image);
-  const imgName = att?.attachment?.name || worldObj.image;
-  const enoughPower = userPower >= worldObj.reqPower;
-
-  const npcLabel =
+function buildEmbed(worldNum, worldObj, st, userDp, fileName, focusText = '') {
+  const ready = userDp >= worldObj.reqDp;
+  const npcNext =
     st.nextNpc < worldObj.npcs.length
-      ? `${worldObj.npcs[st.nextNpc]} (${st.defeatedNpcs.size}/${worldObj.npcs.length})`
-      : `Completed (${worldObj.npcs.length}/${worldObj.npcs.length})`;
+      ? `${worldObj.npcs[st.nextNpc]} (${st.defNpcs.size}/${worldObj.npcs.length})`
+      : `All Defeated (${worldObj.npcs.length}/${worldObj.npcs.length})`;
 
-  const bossLabel = worldObj.ultimateBoss
-    ? `${worldObj.bosses[Math.min(st.nextBoss, worldObj.bosses.length - 1)]} (${st.defeatedBosses.size}/${worldObj.bosses.length}) | Final: ${worldObj.ultimateBoss}`
-    : `${worldObj.bosses[0]} (${st.defeatedBosses.size}/${worldObj.bosses.length})`;
+  const bossNext = worldObj.ultimateBoss
+    ? `${worldObj.bosses[Math.min(st.nextBoss, worldObj.bosses.length - 1)]} (${st.defBosses.size}/${worldObj.bosses.length}) | Final: ${worldObj.ultimateBoss}`
+    : `${worldObj.bosses[0]} (${st.defBosses.size}/${worldObj.bosses.length})`;
 
   const embed = new EmbedBuilder()
     .setColor(worldObj.color)
     .setTitle(`World ${worldNum} ${worldObj.name}`)
     .setDescription(
       `${worldObj.description}\n\n` +
-        `**Required Power:** ${fmtPower(worldObj.reqPower)} (Your Power: ${fmtPower(userPower)} ${enoughPower ? '[Ready]' : '[Low]'})\n\n` +
-        `**Select NPC**\n` +
-        `Next Target: ${npcLabel}\n` +
-        `Defeat NPCs in order to unlock the next one.\n\n` +
-        `**Select Boss**\n` +
-        `Next Target: ${bossLabel}\n` +
-        `Defeat all NPCs and previous bosses first.\n\n` +
-        `**World Progression:** ${st.pct}%`
+        `Required: **${fmtDp(worldObj.reqDp)}** | Your DP: **${fmtDp(userDp)}** ${ready ? '[Ready]' : '[Locked]'}` +
+        (focusText ? `\n\n${focusText}` : '')
+    )
+    .addFields(
+      { name: 'Select NPC', value: `Next: ${npcNext}\nDefeat NPCs in order to unlock the next.`, inline: false },
+      { name: 'Select Boss', value: `Next: ${bossNext}\nDefeat all NPCs and previous bosses first.`, inline: false },
+      { name: 'World Progression', value: `${st.pct}%`, inline: false }
     )
     .setFooter({ text: `World ${worldNum}/10 • Higher SPD attacks first` });
 
-  if (att) embed.setImage(`attachment://${imgName}`);
-  return { embed, att };
+  if (fileName) embed.setImage(`attachment://${fileName}`);
+  return embed;
 }
 
-function buildNpcEmbed(worldNum, worldObj, st, userPower) {
-  const idx = Math.min(st.nextNpc, worldObj.npcs.length - 1);
-  const targetName = worldObj.npcs[idx];
-  const roster = generateEnemyRoster(worldNum, idx, false, 0);
+function buildNpcSelectRow(worldObj, st, userDp) {
+  const lockedByDp = userDp < worldObj.reqDp;
+  const menu = new StringSelectMenuBuilder()
+    .setCustomId('j_pick_npc')
+    .setPlaceholder(lockedByDp ? `Locked: Need ${fmtDp(worldObj.reqDp)}` : 'Select NPC')
+    .setDisabled(lockedByDp);
 
-  const lines = worldObj.npcs.map((name, i) => {
-    const tag = st.defeatedNpcs.has(i) ? '[Defeated]' : i <= st.nextNpc ? '[Unlocked]' : '[Locked]';
-    return `${i + 1}. ${name} - ${tag}`;
+  worldObj.npcs.forEach((name, idx) => {
+    const done = st.defNpcs.has(idx);
+    const open = idx <= st.nextNpc;
+    const tag = done ? 'Defeated' : open ? 'Unlocked' : 'Locked';
+    menu.addOptions(
+      new StringSelectMenuOptionBuilder()
+        .setLabel(`${idx + 1}. ${name}`)
+        .setDescription(tag)
+        .setValue(`npc_${idx}`)
+    );
   });
 
-  return new EmbedBuilder()
-    .setColor(worldObj.color)
-    .setTitle(`World ${worldNum} ${worldObj.name} — Select NPC`)
-    .setDescription(
-      `Required Power: **${fmtPower(worldObj.reqPower)}** | Your Power: **${fmtPower(userPower)}**\n` +
-        `Active Target: **${targetName}** (Turn order by SPD: highest first)\n` +
-        `${formatRosterLines(roster)}\n\n` +
-        `${lines.join('\n')}`
-    )
-    .setFooter({ text: `NPCs: ${st.defeatedNpcs.size}/${worldObj.npcs.length} • Progress: ${st.pct}%` });
+  return new ActionRowBuilder().addComponents(menu);
 }
 
-function buildBossEmbed(worldNum, worldObj, st, userPower) {
-  const bIdx = Math.min(st.nextBoss, worldObj.bosses.length - 1);
-  const roster = generateEnemyRoster(worldNum, worldObj.npcs.length - 1, true, bIdx);
+function buildBossSelectRow(worldObj, st, userDp) {
+  const locked = userDp < worldObj.reqDp || !st.allNpcs;
+  const menu = new StringSelectMenuBuilder()
+    .setCustomId('j_pick_boss')
+    .setPlaceholder(locked ? 'Select Boss (Defeat all NPCs & meet DP first)' : 'Select Boss')
+    .setDisabled(locked);
 
-  const lines = worldObj.bosses.map((name, i) => {
-    const unlocked = st.allNpcsDone && i <= st.nextBoss;
-    const tag = st.defeatedBosses.has(i) ? '[Defeated]' : unlocked ? '[Unlocked]' : '[Locked]';
-    return `${i + 1}. ${name} - ${tag}`;
+  worldObj.bosses.forEach((name, idx) => {
+    const done = st.defBosses.has(idx);
+    const open = st.allNpcs && idx <= st.nextBoss;
+    const tag = done ? 'Defeated' : open ? 'Unlocked' : 'Locked';
+    menu.addOptions(
+      new StringSelectMenuOptionBuilder()
+        .setLabel(`${idx + 1}. ${name}`)
+        .setDescription(tag)
+        .setValue(`boss_${idx}`)
+    );
   });
 
   if (worldObj.ultimateBoss) {
-    const ultUnlocked = st.allNpcsDone && st.allBossesDone;
-    const ultTag = st.ultDone ? '[Defeated]' : ultUnlocked ? '[Unlocked]' : '[Locked]';
-    lines.push(`\nUltimate Boss: ${worldObj.ultimateBoss} - ${ultTag}`);
+    const ultOpen = st.allNpcs && st.allBosses;
+    const ultTag = st.ultDone ? 'Defeated' : ultOpen ? 'Unlocked' : 'Locked';
+    menu.addOptions(
+      new StringSelectMenuOptionBuilder()
+        .setLabel(`Ultimate: ${worldObj.ultimateBoss}`)
+        .setDescription(ultTag)
+        .setValue('boss_ult')
+    );
   }
 
-  return new EmbedBuilder()
-    .setColor(worldObj.color)
-    .setTitle(`World ${worldNum} ${worldObj.name} — Select Boss`)
-    .setDescription(
-      `Required Power: **${fmtPower(worldObj.reqPower)}** | Your Power: **${fmtPower(userPower)}**\n` +
-        `Boss Dragons (Sorted by SPD, highest attacks first):\n` +
-        `${formatRosterLines(roster)}\n\n` +
-        `${lines.join('\n')}`
-    )
-    .setFooter({ text: `Bosses: ${st.defeatedBosses.size}/${worldObj.bosses.length} • Progress: ${st.pct}%` });
+  return new ActionRowBuilder().addComponents(menu);
 }
 
-function buildButtons(worldNum, st) {
-  const canBoss =
-    st.allNpcsDone &&
-    (!st.allBossesDone || (Boolean(WORLD_DATA[worldNum]?.ultimateBoss) && !st.ultDone));
-
+function buildWorldNavRow(worldNum) {
   return new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId('j_npc').setLabel('Select NPC').setStyle(ButtonStyle.Primary),
-    new ButtonBuilder().setCustomId('j_boss').setLabel('Select Boss').setStyle(ButtonStyle.Danger).setDisabled(!canBoss),
     new ButtonBuilder().setCustomId('j_prev').setLabel('Prev World').setStyle(ButtonStyle.Secondary).setDisabled(worldNum <= 1),
-    new ButtonBuilder().setCustomId('j_next').setLabel('Next World').setStyle(ButtonStyle.Secondary).setDisabled(worldNum >= 10),
-    new ButtonBuilder().setCustomId('j_view').setLabel('World View').setStyle(ButtonStyle.Success)
+    new ButtonBuilder().setCustomId('j_next').setLabel('Next World').setStyle(ButtonStyle.Secondary).setDisabled(worldNum >= 10)
   );
 }
 
 module.exports = {
   name: 'journey',
   aliases: ['realm', 'adventure', 'worlds'],
-  description: 'Explore Worlds 1-10 with power requirements, NPCs, bosses, and SPD-ordered dragons',
+  description: 'Explore Worlds 1-10 with DP requirements, NPC/Boss select menus, and SPD-ordered dragons',
   async execute(message, args) {
     const user = getUser(message.author.id);
-    const userPower = getUserPower(user);
+    const userDp = getUserRawDp(user);
     const argNum = Number(args?.[0]);
     let worldNum =
       Number.isInteger(argNum) && argNum >= 1 && argNum <= 10
         ? argNum
         : Math.min(10, Math.max(1, Number(user?.world || 1)));
-
-    let mode = 'overview';
+    let focusText = '';
 
     const render = () => {
       const worldObj = WORLD_DATA[worldNum] || WORLD_DATA[1];
       const st = getProgress(user, worldNum, worldObj);
-      const row = buildButtons(worldNum, st);
+      const att = getImage(worldObj.image);
+      const fileName = att?.attachment?.name || null;
+      const embed = buildEmbed(worldNum, worldObj, st, userDp, fileName, focusText);
 
-      if (mode === 'npc') return { embeds: [buildNpcEmbed(worldNum, worldObj, st, userPower)], components: [row], files: [] };
-      if (mode === 'boss') return { embeds: [buildBossEmbed(worldNum, worldObj, st, userPower)], components: [row], files: [] };
-
-      const { embed, att } = buildOverviewEmbed(worldNum, worldObj, st, userPower);
-      return { embeds: [embed], components: [row], files: att ? [att] : [] };
+      return {
+        embeds: [embed],
+        components: [
+          buildNpcSelectRow(worldObj, st, userDp),
+          buildBossSelectRow(worldObj, st, userDp),
+          buildWorldNavRow(worldNum),
+        ],
+        files: att ? [att] : [],
+      };
     };
 
     const msg = await message.channel.send(render());
@@ -460,55 +434,65 @@ module.exports = {
       const worldObj = WORLD_DATA[worldNum] || WORLD_DATA[1];
       const st = getProgress(user, worldNum, worldObj);
 
-      if (i.customId === 'j_npc') {
-        if (userPower < worldObj.reqPower) {
-          await i.reply({
-            content: `Need ${fmtPower(worldObj.reqPower)} Dragon Power for World ${worldNum} (You have ${fmtPower(userPower)}).`,
-            ephemeral: true,
-          });
+      if (i.customId === 'j_pick_npc') {
+        const idx = Number(String(i.values?.[0] || '').replace('npc_', ''));
+        if (idx > st.nextNpc) {
+          await i.reply({ content: `Locked! Defeat ${worldObj.npcs[st.nextNpc]} first.`, ephemeral: true });
           return;
         }
-        mode = 'npc';
+        const roster = makeRoster(worldNum, idx, false);
+        const lines = roster
+          .map((d, n) => `${n + 1}. ${d.name} Lv.${d.level} | HP ${d.hp} | ATK ${d.atk} | DEF ${d.def} | SPD ${d.spd}`)
+          .join('\n');
+        focusText = `**Selected NPC:** ${worldObj.npcs[idx]} (Higher SPD attacks first)\n${lines}`;
         await i.update(render());
         return;
       }
 
-      if (i.customId === 'j_boss') {
-        if (userPower < worldObj.reqPower) {
-          await i.reply({
-            content: `Need ${fmtPower(worldObj.reqPower)} Dragon Power for World ${worldNum} (You have ${fmtPower(userPower)}).`,
-            ephemeral: true,
-          });
+      if (i.customId === 'j_pick_boss') {
+        const val = String(i.values?.[0] || '');
+        if (!st.allNpcs) {
+          await i.reply({ content: `Locked! Defeat all ${worldObj.npcs.length} NPCs first.`, ephemeral: true });
           return;
         }
-        if (!st.allNpcsDone) {
-          await i.reply({
-            content: `Defeat all ${worldObj.npcs.length} NPCs first (${st.defeatedNpcs.size}/${worldObj.npcs.length}).`,
-            ephemeral: true,
-          });
+        if (val === 'boss_ult') {
+          if (!st.allBosses) {
+            await i.reply({ content: 'Locked! Defeat all previous bosses first.', ephemeral: true });
+            return;
+          }
+          const roster = makeRoster(worldNum, worldObj.bosses.length, true);
+          const lines = roster
+            .map((d, n) => `${n + 1}. ${d.name} Lv.${d.level} | HP ${d.hp} | ATK ${d.atk} | DEF ${d.def} | SPD ${d.spd}`)
+            .join('\n');
+          focusText = `**Selected Ultimate Boss:** ${worldObj.ultimateBoss} (Higher SPD attacks first)\n${lines}`;
+          await i.update(render());
           return;
         }
-        mode = 'boss';
+
+        const bIdx = Number(val.replace('boss_', ''));
+        if (bIdx > st.nextBoss) {
+          await i.reply({ content: 'Locked! Defeat the previous boss first.', ephemeral: true });
+          return;
+        }
+        const roster = makeRoster(worldNum, bIdx, true);
+        const lines = roster
+          .map((d, n) => `${n + 1}. ${d.name} Lv.${d.level} | HP ${d.hp} | ATK ${d.atk} | DEF ${d.def} | SPD ${d.spd}`)
+          .join('\n');
+        focusText = `**Selected Boss:** ${worldObj.bosses[bIdx]} (Higher SPD attacks first)\n${lines}`;
         await i.update(render());
         return;
       }
 
       if (i.customId === 'j_prev') {
         worldNum = Math.max(1, worldNum - 1);
-        mode = 'overview';
+        focusText = '';
         await i.update(render());
         return;
       }
 
       if (i.customId === 'j_next') {
         worldNum = Math.min(10, worldNum + 1);
-        mode = 'overview';
-        await i.update(render());
-        return;
-      }
-
-      if (i.customId === 'j_view') {
-        mode = 'overview';
+        focusText = '';
         await i.update(render());
       }
     });
