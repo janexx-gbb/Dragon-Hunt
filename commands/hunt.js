@@ -3,14 +3,16 @@ const { getUser, updateUser, addDragonToUser } = require('../utils/database');
 const {
   RARITIES,
   rollDragonEncounter,
+  rollShinyChance,
   rollLunarMutation,
   rollDragonStats,
   getScaledStats,
   getDragonTpsPercentage,
+  formatDragonDisplayName,
 } = require('../data/dragons');
 const { TALISMANS, TALISMAN_ORDER } = require('../data/talismans');
 const { CURRENCY_ICONS, rollTreasureDrop } = require('../data/item');
-const { recordQuestAction, EVENT_COIN_ICON } = require('../utils/klauss_event');
+const { recordQuestAction, EVENT_COIN_ICON, isEventRunning } = require('../utils/klauss_event');
 
 const activeHunts = new Set();
 const channelTreasures = new Map(); // channelId -> { treasure, expiresAt }
@@ -116,8 +118,6 @@ module.exports = {
 
     setTimeout(async () => {
       try {
-        // Strict encounter gate:
-        // 55% Wild Dragon | 25% Lost Treasure | 20% No Dragon Wandering
         const encounterRoll = Math.random();
 
         // 1. NO DRAGON OR TREASURE APPEARS
@@ -153,9 +153,7 @@ module.exports = {
           const treasureEmbed = new EmbedBuilder()
             .setColor(0xf1c40f)
             .setTitle('A Lost Treasure Appeared')
-            .setDescription(
-              `You Found **${treasure.name}** Type \`.pickup\` to get it.`
-            );
+            .setDescription(`You Found **${treasure.name}** Type \`.pickup\` to get it.`);
 
           const treasureImageUrl = getEntityEmojiUrl(treasure);
           if (treasureImageUrl) treasureEmbed.setImage(treasureImageUrl);
@@ -174,14 +172,16 @@ module.exports = {
 
         // 3. WILD DRAGON APPEARS
         const currentUser = getUser(userId);
-        const dragon = rollDragonEncounter();
+        const includeEvent = isEventRunning();
+        const dragon = rollDragonEncounter(includeEvent, Date.now());
         const rarityInfo = RARITIES[dragon.rarity] || RARITIES.COMMON;
+        const displayWildName = formatDragonDisplayName(dragon);
 
         const wildEmbed = new EmbedBuilder()
           .setColor(rarityInfo.color)
           .setTitle('A wild Dragon Appears!! 😱')
           .setDescription(
-            `You Spotted **${dragon.name}** Use Talisman to seal the dragon.\n\n` +
+            `You Spotted **${displayWildName}** Use Talisman to seal the dragon.\n\n` +
               `=====TALISMAN======\n` +
               `${buildTalismanSummary(currentUser.talismans)}`
           );
@@ -216,7 +216,6 @@ module.exports = {
           const nextPity = usedExotic ? (latestUser.exoticPity || 0) + 1 : latestUser.exoticPity || 0;
           const hitExoticPity = usedExotic && nextPity >= 100;
 
-          // Deduct 1 talisman and update Exotic pity counter
           updateUser(userId, (u) => {
             u.talismans[talismanId] = Math.max(0, (u.talismans[talismanId] || 0) - 1);
             if (usedExotic) {
@@ -225,7 +224,6 @@ module.exports = {
             return u;
           });
 
-          // Seal success rate scales up with talisman tier, still allowing rare slips on lower tiers
           const rarityPenalty =
             dragon.rarity === 'MYTHIC'
               ? 0.25
@@ -245,7 +243,7 @@ module.exports = {
               .setColor(0xe74c3c)
               .setTitle('Seal Failed!')
               .setDescription(
-                `${talisman.icon} **${talisman.name}** (${Math.round(sealChance * 100)}%) failed to bind **${dragon.name}** ${dragon.icon} and it escaped!`
+                `${talisman.icon} **${talisman.name}** (${Math.round(sealChance * 100)}%) failed to bind **${displayWildName}** ${dragon.icon} and it escaped!`
               );
 
             return interaction.update({ embeds: [failEmbed], components: [] });
@@ -254,8 +252,18 @@ module.exports = {
           const hasLunarBracelet =
             String(latestUser?.equippedBracelet || '').toLowerCase() === 'lunar_bracelet' ||
             String(latestUser?.equippedBracelet || '').toLowerCase() === 'lunar bracelet';
-          const isLunar = rollLunarMutation(hasLunarBracelet);
 
+          const isShiny = rollShinyChance(
+            dragon.rarity,
+            0,
+            dragon.shinyChancePct ?? null
+          );
+          const isLunar = rollLunarMutation(
+            hasLunarBracelet,
+            dragon.lunarChancePct ?? null
+          );
+
+          // Lunar gives +15% base stats and can stack with Shiny
           const rolledBaseStats = rollDragonStats(
             dragon.rarity,
             talisman.luckBoost,
@@ -268,19 +276,29 @@ module.exports = {
             userId,
             dragon,
             rolledBaseStats,
-            false
+            isShiny
           );
 
-          if (isLunar) {
-            updateUser(userId, (u) => {
-              const target = u.dragons.find((d) => Number(d.id) === Number(savedDragon.id));
-              if (target) target.lunar = true;
-              return u;
-            });
-            savedDragon.lunar = true;
+          updateUser(userId, (u) => {
+            const target = u.dragons.find((d) => Number(d.id) === Number(savedDragon.id));
+            if (target) {
+              target.shiny = Boolean(isShiny || target.shiny);
+              target.lunar = Boolean(isLunar);
+              if (dragon.animeTag || dragon.animeEvent) {
+                target.animeTag = true;
+                target.animeEvent = true;
+              }
+            }
+            return u;
+          });
+
+          savedDragon.shiny = Boolean(isShiny || savedDragon.shiny);
+          savedDragon.lunar = Boolean(isLunar);
+          if (dragon.animeTag || dragon.animeEvent) {
+            savedDragon.animeTag = true;
+            savedDragon.animeEvent = true;
           }
 
-          // Record seal quests (catch, catch_high for Rare+, catch_epic for Epic+)
           const upperRarity = String(savedDragon.rarity || dragon.rarity || '').toUpperCase();
           const completedList = [...(huntQuestRes.newlyCompleted || [])];
 
@@ -313,7 +331,7 @@ module.exports = {
             .setColor(0x2ecc71)
             .setTitle('Dragon Sealed!')
             .setDescription(
-              `${talisman.icon} You sealed **${savedDragon.name}** ${rarityInfo.icon}!\n` +
+              `${talisman.icon} You sealed **${formatDragonDisplayName(savedDragon)}** ${rarityInfo.icon}!\n` +
                 `**ID:** \`#${savedDragon.id}\` | **Level:** ${savedDragon.level}\n\n` +
                 `**Stats:** HP| ${scaled.hp}\n` +
                 `ATK| ${scaled.atk}\n` +
@@ -336,7 +354,7 @@ module.exports = {
           if (collected.size === 0) {
             const expiredEmbed = new EmbedBuilder()
               .setColor(0x95a5a6)
-              .setDescription(`Wild **${dragon.name}** ${dragon.icon} vanished into the mist.`);
+              .setDescription(`Wild **${displayWildName}** ${dragon.icon} vanished into the mist.`);
 
             await searchingMsg.edit({ embeds: [expiredEmbed], components: [] }).catch(() => {});
           }
