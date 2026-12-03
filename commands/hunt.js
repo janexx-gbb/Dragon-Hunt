@@ -10,12 +10,28 @@ const {
 } = require('../data/dragons');
 const { TALISMANS, TALISMAN_ORDER } = require('../data/talismans');
 const { CURRENCY_ICONS, rollTreasureDrop } = require('../data/item');
+const { recordQuestAction, EVENT_COIN_ICON } = require('../utils/klauss_event');
 
 const activeHunts = new Set();
 const channelTreasures = new Map(); // channelId -> { treasure, expiresAt }
 
 const TESTER_HUNT_SECONDS = 2;
 const NORMAL_HUNT_SECONDS = 6;
+
+const RARE_OR_HIGHER = new Set(['RARE', 'EPIC', 'LEGENDARY', 'MYTHIC', 'GOD', 'EVENT']);
+const EPIC_OR_HIGHER = new Set(['EPIC', 'LEGENDARY', 'MYTHIC', 'GOD', 'EVENT']);
+
+function grantQuestRewards(userId, newlyCompleted = []) {
+  if (!Array.isArray(newlyCompleted) || newlyCompleted.length === 0) return 0;
+  const totalEventCoins = newlyCompleted.reduce((sum, q) => sum + Number(q.reward || 0), 0);
+  if (totalEventCoins > 0) {
+    updateUser(userId, (u) => {
+      u.eventCoins = Number(u.eventCoins || 0) + totalEventCoins;
+      return u;
+    });
+  }
+  return totalEventCoins;
+}
 
 function resolveHuntSearchSeconds(message, userId) {
   if (typeof message?.client?.getHuntSearchSeconds === 'function') {
@@ -85,6 +101,8 @@ module.exports = {
     }
 
     activeHunts.add(userId);
+    const huntQuestRes = recordQuestAction(userId, 'hunt', 1);
+    const huntQuestCoins = grantQuestRewards(userId, huntQuestRes.newlyCompleted);
 
     const searchSeconds = resolveHuntSearchSeconds(message, userId);
 
@@ -105,12 +123,16 @@ module.exports = {
         // 1. NO DRAGON OR TREASURE APPEARS
         if (encounterRoll >= 0.80) {
           activeHunts.delete(userId);
+          const questNote =
+            huntQuestCoins > 0
+              ? `\n\n${EVENT_COIN_ICON} Quest completed! **+${huntQuestCoins} Event Coins**`
+              : '';
           await searchingMsg
             .edit({
               embeds: [
                 new EmbedBuilder()
                   .setColor(0x7f8c8d)
-                  .setDescription('There is no dragon wandering around.'),
+                  .setDescription(`There is no dragon wandering around.${questNote}`),
               ],
             })
             .catch(() => {});
@@ -258,6 +280,29 @@ module.exports = {
             savedDragon.lunar = true;
           }
 
+          // Record seal quests (catch, catch_high for Rare+, catch_epic for Epic+)
+          const upperRarity = String(savedDragon.rarity || dragon.rarity || '').toUpperCase();
+          const completedList = [...(huntQuestRes.newlyCompleted || [])];
+
+          const catchRes = recordQuestAction(userId, 'catch', 1);
+          completedList.push(...catchRes.newlyCompleted);
+
+          if (RARE_OR_HIGHER.has(upperRarity)) {
+            const highRes = recordQuestAction(userId, 'catch_high', 1);
+            completedList.push(...highRes.newlyCompleted);
+          }
+
+          if (EPIC_OR_HIGHER.has(upperRarity)) {
+            const epicRes = recordQuestAction(userId, 'catch_epic', 1);
+            completedList.push(...epicRes.newlyCompleted);
+          }
+
+          const totalQuestCoins = grantQuestRewards(userId, completedList);
+          const questText =
+            totalQuestCoins > 0
+              ? `\n${EVENT_COIN_ICON} Quest completed! **+${totalQuestCoins} Event Coins**`
+              : '';
+
           const scaled = getScaledStats(savedDragon);
           const tpsPct = getDragonTpsPercentage(savedDragon);
           const pityText = usedExotic
@@ -276,7 +321,8 @@ module.exports = {
                 `SPD| ${scaled.spd}\n` +
                 `TPS| ${tpsPct}%\n\n` +
                 `**Reward:** +${coinReward} ${CURRENCY_ICONS.coins} ${isFirstTime ? '(First-Time Catch Bonus!)' : ''}` +
-                pityText
+                pityText +
+                questText
             );
 
           const savedDragonImageUrl = getEntityEmojiUrl(savedDragon);
