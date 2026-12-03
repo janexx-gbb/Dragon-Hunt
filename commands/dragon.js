@@ -10,21 +10,16 @@ const {
 const { getUser, updateUser, REBIRTH_ICON } = require('../utils/database');
 const {
   RARITIES,
-  LUNAR_ICON,
   getScaledStats,
   getDragonTpsPercentage,
   getXpRequiredForLevel,
+  formatDragonDisplayName,
 } = require('../data/dragons');
 const { FOODS, CURRENCY_ICONS } = require('../data/item');
+const { recordQuestAction, EVENT_COIN_ICON } = require('../utils/klauss_event');
 
 const MAX_LEVEL = 50;
 const MAX_FEED_QTY = 100;
-
-function formatDragonNameAfter(dragon) {
-  const shinyIcon = dragon?.shiny ? ` ${CURRENCY_ICONS.shiny}` : '';
-  const lunarIcon = dragon?.lunar ? ` ${LUNAR_ICON}` : '';
-  return `${dragon?.name || 'Unknown Dragon'}${shinyIcon}${lunarIcon}`;
-}
 
 function getDragonEmojiUrl(dragon) {
   if (!dragon || typeof dragon !== 'object') return null;
@@ -63,7 +58,7 @@ function applyXpToDragon(dragon, xpAmount) {
 function buildProfileEmbed(dragon) {
   const rarityInfo = RARITIES[dragon.rarity] || RARITIES.COMMON;
   const neededXp = getXpRequiredForLevel(dragon.level || 1);
-  const displayName = formatDragonNameAfter(dragon);
+  const displayName = formatDragonDisplayName(dragon);
   const rebirthCount = Math.max(0, Math.min(5, Number(dragon.rebirths || 0)));
   const rebirthLine = rebirthCount > 0 ? `\n${REBIRTH_ICON.repeat(rebirthCount)}` : '';
 
@@ -89,7 +84,7 @@ function buildStatsEmbed(dragon) {
   const rarityInfo = RARITIES[dragon.rarity] || RARITIES.COMMON;
   const scaled = getScaledStats(dragon);
   const tpsPct = getDragonTpsPercentage(dragon);
-  const displayName = formatDragonNameAfter(dragon);
+  const displayName = formatDragonDisplayName(dragon);
 
   const embed = new EmbedBuilder()
     .setColor(rarityInfo.color)
@@ -204,8 +199,9 @@ function executeFeedBatch(userId, dragonId, foodKey, requestedQty) {
   }
 
   const targetDragon = latestUser.dragons[idx];
+  const displayBefore = formatDragonDisplayName(targetDragon);
   if (Number(targetDragon.level || 1) >= MAX_LEVEL) {
-    return { error: `**${formatDragonNameAfter(targetDragon)}** is already at **Max Level (${MAX_LEVEL})**!` };
+    return { error: `**${displayBefore}** is already at **Max Level (${MAX_LEVEL})**!` };
   }
 
   const food = FOODS[foodKey];
@@ -219,11 +215,21 @@ function executeFeedBatch(userId, dragonId, foodKey, requestedQty) {
   const totalXpGain = Number(food.xpGain || 0) * cleanQty;
   const updatedDragon = applyXpToDragon({ ...targetDragon }, totalXpGain);
 
+  const questRes = recordQuestAction(userId, 'feed', cleanQty);
+  const questCoins = (questRes.newlyCompleted || []).reduce(
+    (sum, q) => sum + Number(q.reward || 0),
+    0
+  );
+
   let remainingFood = 0;
   updateUser(userId, (u) => {
     u.items = u.items || {};
     u.items[foodKey] = Math.max(0, Number(u.items[foodKey] || 0) - cleanQty);
     remainingFood = u.items[foodKey];
+
+    if (questCoins > 0) {
+      u.eventCoins = Number(u.eventCoins || 0) + questCoins;
+    }
 
     const targetIdx = u.dragons.findIndex((d) => Number(d.id) === Number(dragonId));
     if (targetIdx !== -1) {
@@ -232,11 +238,14 @@ function executeFeedBatch(userId, dragonId, foodKey, requestedQty) {
     return u;
   });
 
-  const displayName = formatDragonNameAfter(updatedDragon);
+  const displayName = formatDragonDisplayName(updatedDragon);
+  const questNote =
+    questCoins > 0 ? `\n${EVENT_COIN_ICON} Quest completed! **+${questCoins} Event Coins**` : '';
   const statusText =
-    updatedDragon.level > oldLevel
+    (updatedDragon.level > oldLevel
       ? `🎉 **Level Up!** Fed **${cleanQty}x ${food.name}** ${food.icon} (+${totalXpGain.toLocaleString()} XP) — **${displayName}** reached **Level ${updatedDragon.level}**!`
-      : `Fed **${cleanQty}x ${food.name}** ${food.icon} (+${totalXpGain.toLocaleString()} XP) to **${displayName}**.`;
+      : `Fed **${cleanQty}x ${food.name}** ${food.icon} (+${totalXpGain.toLocaleString()} XP) to **${displayName}**.`) +
+    questNote;
 
   return {
     updatedDragon,
@@ -312,13 +321,13 @@ module.exports = {
         selectedFoodKey = null;
         if (isMaxLevel) {
           return interaction.reply({
-            content: `**${formatDragonNameAfter(currentDragon)}** is already at **Max Level (${MAX_LEVEL})**!`,
+            content: `**${formatDragonDisplayName(currentDragon)}** is already at **Max Level (${MAX_LEVEL})**!`,
             ephemeral: true,
           });
         }
 
         await interaction.update({
-          content: `Select which food to feed **${formatDragonNameAfter(currentDragon)}** (\`#${currentDragon.id}\`):`,
+          content: `Select which food to feed **${formatDragonDisplayName(currentDragon)}** (\`#${currentDragon.id}\`):`,
           embeds: [buildProfileEmbed(currentDragon)],
           components: buildFoodSelectionRows(latestUser.items, isMaxLevel),
         });
@@ -350,7 +359,7 @@ module.exports = {
 
         selectedFoodKey = foodKey;
         await interaction.update({
-          content: `Feeding **${food.name}** ${food.icon} (+${food.xpGain} XP each) to **${formatDragonNameAfter(currentDragon)}** • Owned: **${ownedQty}** (Max **${MAX_FEED_QTY}** per feed):`,
+          content: `Feeding **${food.name}** ${food.icon} (+${food.xpGain} XP each) to **${formatDragonDisplayName(currentDragon)}** • Owned: **${ownedQty}** (Max **${MAX_FEED_QTY}** per feed):`,
           embeds: [buildProfileEmbed(currentDragon)],
           components: buildQuantityRows(foodKey, ownedQty, isMaxLevel),
         });
@@ -372,7 +381,6 @@ module.exports = {
         const postMax = Number(currentDragon.level || 1) >= MAX_LEVEL;
         const refreshedUser = getUser(userId);
 
-        // If user still has this food and dragon isn't max level, keep quantity buttons open; otherwise stay in food menu
         const nextComponents =
           !postMax && result.remainingFood > 0
             ? buildQuantityRows(foodKey, result.remainingFood, postMax)
