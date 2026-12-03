@@ -1,7 +1,6 @@
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } = require('discord.js');
 const { getUser, REBIRTH_ICON } = require('../utils/database');
-const { RARITIES } = require('../data/dragons');
-const { CURRENCY_ICONS } = require('../data/item');
+const { RARITIES, formatDragonDisplayName } = require('../data/dragons');
 
 const PAGE_SIZE = 10;
 const RARITY_WEIGHT = {
@@ -79,10 +78,10 @@ function buildCollectionPages(username, dragons, sortMode = 'id', rarityFilter =
     const slice = sorted.slice(p * PAGE_SIZE, (p + 1) * PAGE_SIZE);
     const lines = slice.map((d) => {
       const rarityInfo = RARITIES[d.rarity] || RARITIES.COMMON;
-      const shinyBadge = d.shiny ? ` ${CURRENCY_ICONS.shiny}` : '';
+      const displayName = formatDragonDisplayName(d);
       const rebirths = Math.max(0, Math.min(5, Number(d.rebirths || 0)));
       const rebirthBadge = rebirths > 0 ? ` ${REBIRTH_ICON.repeat(rebirths)}` : '';
-      return `\`#${d.id}\` ${rarityInfo.icon} ${d.icon} **${d.name}**${shinyBadge}${rebirthBadge} • Lv.${d.level || 1}`;
+      return `\`#${d.id}\` ${rarityInfo.icon} ${d.icon} **${displayName}**${rebirthBadge} • Lv.${d.level || 1}`;
     });
 
     const embed = new EmbedBuilder()
