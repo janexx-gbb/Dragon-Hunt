@@ -583,10 +583,26 @@ function getProgress(user, worldNum, worldObj) {
   return { defNpcs, nextNpc, allNpcs, defBosses, nextBoss, allBosses, ultDone, pct };
 }
 
+function getPrevWorldGate(user, worldNum) {
+  if (worldNum <= 1) {
+    return { unlocked: true, prevWorldNum: null, prevWorldName: null, prevPct: 100 };
+  }
+  const prevWorldNum = worldNum - 1;
+  const prevWorldObj = WORLD_DATA[prevWorldNum] || WORLD_DATA[1];
+  const prevProg = getProgress(user, prevWorldNum, prevWorldObj);
+  return {
+    unlocked: prevProg.pct >= 100,
+    prevWorldNum,
+    prevWorldName: prevWorldObj.name,
+    prevPct: prevProg.pct,
+  };
+}
+
 function buildEmbed(
   worldNum,
   worldObj,
   st,
+  prevGate,
   userDp,
   fileName,
   focusText = '',
@@ -619,6 +635,12 @@ function buildEmbed(
   }
 
   const ready = userDp >= worldObj.reqDp;
+  const gateTag = !prevGate.unlocked
+    ? `[Locked: World ${prevGate.prevWorldNum} is ${prevGate.prevPct}% / 100%]`
+    : ready
+      ? '[Ready]'
+      : '[Locked]';
+
   const npcNext =
     st.nextNpc < worldObj.npcs.length
       ? `${worldObj.npcs[st.nextNpc]} (${st.defNpcs.size}/${worldObj.npcs.length})`
@@ -633,7 +655,7 @@ function buildEmbed(
     .setTitle(`World ${worldNum} ${worldObj.name}`)
     .setDescription(
       `${worldObj.description}\n\n` +
-        `Required: **${fmtDp(worldObj.reqDp)}** | Your DP: **${fmtDp(userDp)}** ${ready ? '[Ready]' : '[Locked]'}` +
+        `Required: **${fmtDp(worldObj.reqDp)}** | Your DP: **${fmtDp(userDp)}** ${gateTag}` +
         (focusText ? `\n\n${focusText}` : '')
     )
     .addFields(
@@ -659,12 +681,20 @@ function buildEmbed(
   return embed;
 }
 
-function buildNpcSelectRow(worldObj, st, userDp) {
+function buildNpcSelectRow(worldObj, st, prevGate, userDp) {
+  const lockedByPrev = !prevGate.unlocked;
   const lockedByDp = userDp < worldObj.reqDp;
+  const disabled = lockedByPrev || lockedByDp;
+  const placeholder = lockedByPrev
+    ? `Locked: Need 100% in World ${prevGate.prevWorldNum} (${prevGate.prevPct}%)`
+    : lockedByDp
+      ? `Locked: Need ${fmtDp(worldObj.reqDp)}`
+      : 'Select NPC';
+
   const menu = new StringSelectMenuBuilder()
     .setCustomId('j_pick_npc')
-    .setPlaceholder(lockedByDp ? `Locked: Need ${fmtDp(worldObj.reqDp)}` : 'Select NPC')
-    .setDisabled(lockedByDp);
+    .setPlaceholder(placeholder)
+    .setDisabled(disabled);
 
   worldObj.npcs.forEach((name, idx) => {
     const done = st.defNpcs.has(idx);
@@ -681,11 +711,15 @@ function buildNpcSelectRow(worldObj, st, userDp) {
   return new ActionRowBuilder().addComponents(menu);
 }
 
-function buildBossSelectRow(worldObj, st, userDp) {
-  const locked = userDp < worldObj.reqDp || !st.allNpcs;
+function buildBossSelectRow(worldObj, st, prevGate, userDp) {
+  const locked = !prevGate.unlocked || userDp < worldObj.reqDp || !st.allNpcs;
+  const placeholder = !prevGate.unlocked
+    ? `Locked: Need 100% in World ${prevGate.prevWorldNum} (${prevGate.prevPct}%)`
+    : 'Select Boss (Defeat all NPCs & meet DP first)';
+
   const menu = new StringSelectMenuBuilder()
     .setCustomId('j_pick_boss')
-    .setPlaceholder(locked ? 'Select Boss (Defeat all NPCs & meet DP first)' : 'Select Boss')
+    .setPlaceholder(placeholder)
     .setDisabled(locked);
 
   worldObj.bosses.forEach((name, idx) => {
@@ -714,13 +748,13 @@ function buildBossSelectRow(worldObj, st, userDp) {
   return new ActionRowBuilder().addComponents(menu);
 }
 
-function buildActionRow(worldNum, hasSelection) {
+function buildActionRow(worldNum, canFight) {
   return new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId('j_fight')
       .setLabel('Fight')
       .setStyle(ButtonStyle.Danger)
-      .setDisabled(!hasSelection),
+      .setDisabled(!canFight),
     new ButtonBuilder()
       .setCustomId('j_retreat')
       .setLabel('Retreat')
@@ -760,6 +794,11 @@ module.exports = {
       const userDp = getUserRawDp(user);
       const worldObj = WORLD_DATA[worldNum] || WORLD_DATA[1];
       const st = getProgress(user, worldNum, worldObj);
+      const prevGate = getPrevWorldGate(user, worldNum);
+
+      if (!prevGate.unlocked) {
+        selectedTarget = null;
+      }
 
       let att = null;
       let fileName = null;
@@ -776,6 +815,7 @@ module.exports = {
         worldNum,
         worldObj,
         st,
+        prevGate,
         userDp,
         fileName,
         focusText,
@@ -785,9 +825,9 @@ module.exports = {
       return {
         embeds: [embed],
         components: [
-          buildNpcSelectRow(worldObj, st, userDp),
-          buildBossSelectRow(worldObj, st, userDp),
-          buildActionRow(worldNum, Boolean(selectedTarget)),
+          buildNpcSelectRow(worldObj, st, prevGate, userDp),
+          buildBossSelectRow(worldObj, st, prevGate, userDp),
+          buildActionRow(worldNum, Boolean(selectedTarget) && prevGate.unlocked),
         ],
         files: att ? [att] : [],
       };
@@ -804,8 +844,21 @@ module.exports = {
       const userDp = getUserRawDp(user);
       const worldObj = WORLD_DATA[worldNum] || WORLD_DATA[1];
       const st = getProgress(user, worldNum, worldObj);
+      const prevGate = getPrevWorldGate(user, worldNum);
 
       if (i.customId === 'j_pick_npc') {
+        if (!prevGate.unlocked) {
+          selectedTarget = null;
+          focusText = '';
+          battleCard = null;
+          await i.update(render());
+          await i.followUp({
+            content: `Locked! Reach 100% progress in World ${prevGate.prevWorldNum} (${prevGate.prevPct}%) before fighting in World ${worldNum}.`,
+            ephemeral: true,
+          });
+          return;
+        }
+
         const idx = Number(String(i.values?.[0] || '').replace('npc_', ''));
         if (idx > st.nextNpc) {
           selectedTarget = null;
@@ -833,6 +886,18 @@ module.exports = {
       }
 
       if (i.customId === 'j_pick_boss') {
+        if (!prevGate.unlocked) {
+          selectedTarget = null;
+          focusText = '';
+          battleCard = null;
+          await i.update(render());
+          await i.followUp({
+            content: `Locked! Reach 100% progress in World ${prevGate.prevWorldNum} (${prevGate.prevPct}%) before fighting in World ${worldNum}.`,
+            ephemeral: true,
+          });
+          return;
+        }
+
         const val = String(i.values?.[0] || '');
         if (!st.allNpcs) {
           selectedTarget = null;
@@ -892,6 +957,15 @@ module.exports = {
       }
 
       if (i.customId === 'j_fight') {
+        if (!prevGate.unlocked) {
+          selectedTarget = null;
+          await i.update(render());
+          await i.followUp({
+            content: `Locked! Reach 100% progress in World ${prevGate.prevWorldNum} (${prevGate.prevPct}%) before fighting in World ${worldNum}.`,
+            ephemeral: true,
+          });
+          return;
+        }
         if (!selectedTarget) {
           await i.reply({ content: 'Select an NPC or Boss first.', ephemeral: true });
           return;
