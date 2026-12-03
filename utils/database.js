@@ -1,949 +1,1006 @@
 const fs = require('fs');
 const path = require('path');
-const { RARITIES, DRAGONS } = require('../data/dragons');
+const {
+  ActionRowBuilder,
+  AttachmentBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  EmbedBuilder,
+  StringSelectMenuBuilder,
+  StringSelectMenuOptionBuilder,
+} = require('discord.js');
+const {
+  getUser,
+  updateUser,
+  computeTotalDragonPowerRaw,
+  formatDragonPower,
+  grantPlayerExp,
+  adjustUserPoints,
+} = require('../utils/database');
+const { DRAGONS, RARITIES, getScaledStats } = require('../data/dragons');
 
-const dbPath = path.join(__dirname, '../data/players.json');
-const settingsPath = path.join(__dirname, '../data/bot_settings.json');
+const MAX_DRAGON_LEVEL = 50;
 
-const DP_BASE_RANGES = {
-  COMMON: { min: 1197, max: 1582, levelRate: 0.1 },
-  RARE: { min: 2183, max: 3586, levelRate: 0.2 },
-  EPIC: { min: 3416, max: 4101, levelRate: 0.3 },
-  LEGENDARY: { min: 5381, max: 7282, levelRate: 0.5 },
-  MYTHIC: { min: 15271, max: 23813, levelRate: 0.75 },
-  GOD: { min: 30542, max: 47626, levelRate: 1.0 },
-  EVENT: { min: 15271, max: 25000, levelRate: 0.75 },
+const FOOD_ITEMS = {
+  rainbow_apple: {
+    key: 'rainbow_apple',
+    name: 'Rainbow Apple',
+    emoji: '<a:RainbowApple:1576864621615255562>',
+    baseChance: 0.003,
+    bossBonus: 0.005,
+    maxQty: 1,
+  },
+  golden_apple: {
+    key: 'golden_apple',
+    name: 'Golden Apple',
+    emoji: '<:GoldenApple:1576864584118308864>',
+    baseChance: 0.012,
+    bossBonus: 0.013,
+    maxQty: 1,
+  },
+  apple: {
+    key: 'apple',
+    name: 'Apple',
+    emoji: '<:Apple:1576864556146368522>',
+    baseChance: 0.04,
+    bossBonus: 0.025,
+    maxQty: 2,
+  },
+  bread: {
+    key: 'bread',
+    name: 'Bread',
+    emoji: '<:Bread:1576864532180238397>',
+    baseChance: 0.075,
+    bossBonus: 0.025,
+    maxQty: 2,
+  },
 };
 
-const RANK_TIERS = [
-  { name: 'Unranked', min: 0, max: 100, icon: '<:Unranked:1577267303064674314>' },
-  { name: 'Bronze IV', min: 101, max: 299, icon: '<a:Bronze:1577267344579756032>' },
-  { name: 'Bronze III', min: 300, max: 499, icon: '<a:Bronze:1577267344579756032>' },
-  { name: 'Bronze II', min: 500, max: 799, icon: '<a:Bronze:1577267344579756032>' },
-  { name: 'Bronze I', min: 800, max: 1099, icon: '<a:Bronze:1577267344579756032>' },
-  { name: 'Silver V', min: 1100, max: 1299, icon: '<a:Silver:1577267403719712890>' },
-  { name: 'Silver IV', min: 1300, max: 1599, icon: '<a:Silver:1577267403719712890>' },
-  { name: 'Silver III', min: 1600, max: 1899, icon: '<a:Silver:1577267403719712890>' },
-  { name: 'Silver II', min: 1900, max: 2099, icon: '<a:Silver:1577267403719712890>' },
-  { name: 'Silver I', min: 2100, max: 2399, icon: '<a:Silver:1577267403719712890>' },
-  { name: 'Gold VI', min: 2400, max: 2699, icon: '<a:Gold:1577267463106855003>' },
-  { name: 'Gold V', min: 2700, max: 2999, icon: '<a:Gold:1577267463106855003>' },
-  { name: 'Gold IV', min: 3000, max: 3199, icon: '<a:Gold:1577267463106855003>' },
-  { name: 'Gold III', min: 3200, max: 3499, icon: '<a:Gold:1577267463106855003>' },
-  { name: 'Gold II', min: 3500, max: 3799, icon: '<a:Gold:1577267463106855003>' },
-  { name: 'Gold I', min: 3800, max: 4099, icon: '<a:Gold:1577267463106855003>' },
-  { name: 'Diamond VII', min: 4100, max: 4299, icon: '<a:Diamond:1577267495201411163>' },
-  { name: 'Diamond VI', min: 4300, max: 4599, icon: '<a:Diamond:1577267495201411163>' },
-  { name: 'Diamond V', min: 4600, max: 4899, icon: '<a:Diamond:1577267495201411163>' },
-  { name: 'Diamond IV', min: 4900, max: 5099, icon: '<a:Diamond:1577267495201411163>' },
-  { name: 'Diamond III', min: 5100, max: 5399, icon: '<a:Diamond:1577267495201411163>' },
-  { name: 'Diamond II', min: 5400, max: 5699, icon: '<a:Diamond:1577267495201411163>' },
-  { name: 'Diamond I', min: 5700, max: 5999, icon: '<a:Diamond:1577267495201411163>' },
-  { name: 'Ascending III', min: 6000, max: 6250, icon: '<a:Radiant:1577267538491089006>' },
-  { name: 'Ascending II', min: 6251, max: 6600, icon: '<a:Radiant:1577267538491089006>' },
-  { name: 'Ascending I', min: 6601, max: 6999, icon: '<a:Radiant:1577267538491089006>' },
-  { name: 'Immortal', min: 7000, max: Infinity, icon: '<a:Immortal:1577267612499452040>' },
-];
-
-const EGG_ICON = '<:Dragonegg:1576872936369819748>';
-const REBIRTH_ICON = '<:RebirthIcon:1576865024411050136>';
-const MAX_PLAYER_LEVEL = 100;
-const MAX_DRAGON_LEVEL = 50;
-const MAX_DRAGON_REBIRTHS = 5;
-const MAX_DP_RAW = 1e36;
-const TESTER_INFINITE_AMOUNT = 999999999999;
-
-const DP_SUFFIXES = [
-  { value: 1e36, suffix: 'ddc' },
-  { value: 1e33, suffix: 'Udc' },
-  { value: 1e30, suffix: 'Dc' },
-  { value: 1e27, suffix: 'No' },
-  { value: 1e24, suffix: 'Sp' },
-  { value: 1e21, suffix: 'Sx' },
-  { value: 1e18, suffix: 'Qi' },
-  { value: 1e15, suffix: 'Qd' },
-  { value: 1e12, suffix: 'T' },
-  { value: 1e9, suffix: 'B' },
-  { value: 1e6, suffix: 'M' },
-  { value: 1e3, suffix: 'K' },
-];
-
-function randInt(min, max) {
-  const lo = Math.ceil(Number(min));
-  const hi = Math.floor(Number(max));
-  if (hi <= lo) return lo;
-  return Math.floor(Math.random() * (hi - lo + 1)) + lo;
+let CanvasLib = null;
+try {
+  CanvasLib = require('canvas');
+} catch (_) {
+  CanvasLib = null;
 }
 
-function getDpRangeForRarity(rarityKey) {
-  return DP_BASE_RANGES[rarityKey] || DP_BASE_RANGES.COMMON;
-}
+const WORLD_DATA = {
+  1: {
+    name: 'The Journey Begins',
+    reqDp: 1000,
+    image: 'journeybegin_vein.png',
+    color: 0x2ecc71,
+    description:
+      'Welcoming landscapes with wooden houses, flowing rivers, and hidden caves ' +
+      'with ancient traces and dangerous creatures.',
+    npcs: [
+      'Aldrich', 'Elowen', 'Gareth', 'Mira', 'Thorne',
+      'Lyra', 'Cedric', 'Finnia', 'Seraphine', 'Erwin',
+    ],
+    bosses: ['Queen Lyrnia'],
+    ultimateBoss: null,
+  },
+  2: {
+    name: 'Training Hall',
+    reqDp: 15000,
+    image: 'traininghall_vein.png',
+    color: 0x3498db,
+    description:
+      'Ancient statues of legendary heroes line the corridors while strong ' +
+      'instructors test adventurers before higher realms.',
+    npcs: [
+      'Soren', 'Ryuzen', 'Valeria', 'Darius', 'Kenjiro',
+      'Sylas', 'Brutus', 'Elysia', 'Magnus', 'Renji',
+    ],
+    bosses: ['Master Kaizen'],
+    ultimateBoss: null,
+  },
+  3: {
+    name: 'Into Sakura',
+    reqDp: 50000,
+    image: 'sakura_vein.png',
+    color: 0xe91e63,
+    description:
+      'Beneath cherry blossoms lies a forgotten curse where spirits roam and ' +
+      'corrupted guardians protect sacred grounds.',
+    npcs: [
+      'Haruki', 'Akemi', 'Takamori', 'Yuna', 'Kaito',
+      'Hoshiko', 'Ren', 'Miyako', 'Shiro', 'Kazuhiko',
+    ],
+    bosses: ['Kurogane, The Cursed Shogun'],
+    ultimateBoss: null,
+  },
+  4: {
+    name: 'No Wayfinder',
+    reqDp: 85000,
+    image: 'BloodArena_vein.png',
+    color: 0xc0392b,
+    description:
+      'Under a shifting crimson sky, a blood-stained path crosses a forgotten ' +
+      'arena holding secrets of forgotten gods.',
+    npcs: [
+      'Veyron', 'Nyxara', 'Eldrin', 'Kael', 'Morwen',
+      'Zarek', 'Isolde', 'Fenric', 'Oryn', 'Xandros',
+    ],
+    bosses: ['Nihil, Former Champion'],
+    ultimateBoss: null,
+  },
+  5: {
+    name: 'Shadow to Reality',
+    reqDp: 125000,
+    image: 'Shadow_vein.png',
+    color: 0x6c3483,
+    description:
+      'This realm reflects deep fears and memories, shifting between peaceful ' +
+      'scenes and terrifying nightmares.',
+    npcs: [
+      'Umbriel', 'Vesper', 'Lucien', 'Morrigan', 'Azrael',
+      'Selene', 'Draven', 'Noctis', 'Erebos', 'Althea',
+    ],
+    bosses: ['Malachar, Living Wolf Nightmare'],
+    ultimateBoss: null,
+  },
+  6: {
+    name: 'Path Of Manila',
+    reqDp: 185000,
+    image: 'pathofmanila_vien.png',
+    color: 0xf39c12,
+    description:
+      'Fantasy Manila blends Filipino culture, historic architecture, tropical ' +
+      'wilds, and magic tech over a lost kingdom.',
+    npcs: [
+      'Rajah Amihan', 'Lakandula', 'Mayari', 'Bagwis Warrior', 'Tala',
+      'Datu Kalasag', 'Lakan Bayani', 'Aling Sinta', 'Gat Salazar', 'Diwata Lira',
+    ],
+    bosses: ['Bakunawa, Devourer of Moons'],
+    ultimateBoss: null,
+  },
+  7: {
+    name: 'Dungeon Master',
+    reqDp: 250000,
+    image: 'dungeonbosa_vein.png',
+    color: 0x7f8c8d,
+    description:
+      'At the heart of this underground kingdom sits the Master Chamber where ' +
+      'the Dungeon Master commands every trial.',
+    npcs: [
+      'Grimwald', 'Valtor', 'Ragnor', 'Selvara', 'Dreadric',
+      'Kaelith', 'Mordain', 'Thalric', 'Ebon', 'Zariel',
+    ],
+    bosses: ['Dominator X, The Dungeon Master'],
+    ultimateBoss: null,
+  },
+  8: {
+    name: 'God Or Dragons',
+    reqDp: 400000,
+    image: 'Godofdragons_vein.png',
+    color: 0xd35400,
+    description:
+      'Ancient gods and colossal dragons clash across towering peaks bridging ' +
+      'heaven and mortal lands.',
+    npcs: [
+      'Aetherion', 'Drakmor', 'Seraphiel', 'Vyrak', 'Ignara',
+      'Zephyra', 'Thundros', 'Elyndra', 'Kaelzor', 'Orpheon',
+    ],
+    bosses: ['Zerathum, The God-Dragon Archangel'],
+    ultimateBoss: null,
+  },
+  9: {
+    name: 'Realms',
+    reqDp: 730000,
+    image: 'realms_vein.png',
+    color: 0x16a085,
+    description:
+      'Dimension portals link separate worlds while collapsing realm balance ' +
+      'threatens the entire multiverse.',
+    npcs: [
+      'Chronos', 'Auralis', 'Vexor', 'Eclipsa', 'Solarius',
+      'Nythera', 'Kaelion', 'Astrion', 'Velmora', 'Zerion',
+    ],
+    bosses: ['Kagami, Devourer of Realms'],
+    ultimateBoss: null,
+  },
+  10: {
+    name: 'The 7 God of Universe',
+    reqDp: 1000000,
+    image: 'thefinal_vein.png',
+    color: 0xf1c40f,
+    description:
+      'Around the Divine Throne seven gods keep cosmic balance until prophecy ' +
+      'warns of betrayal threatening all existence.',
+    npcs: [
+      'Elythar', 'Solmira', 'Astravon', 'Chroniel', 'Vaelori',
+      'Omnien', 'Thalorien', 'Seraphel', 'Xythera', 'Aetheris',
+    ],
+    bosses: [
+      'Aurelius, God Of Creation',
+      'Vorath, God Of Destruction',
+      'Chronara, Goddess Of Time',
+      'Asterion, God Of Space',
+      'Elysara, Goddess Of Life',
+      'Mortheus, God Of Death',
+      'Zephyrius, God Of Balance',
+    ],
+    ultimateBoss: 'Null Emperor, The One Beyond Seven',
+  },
+};
 
-function ensureDir(filePath) {
-  const dir = path.dirname(filePath);
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
+function rollFoodDrop(isBoss, won) {
+  if (!won) return null;
+
+  const mult = isBoss ? 1 : 0;
+  const rainbowChance = FOOD_ITEMS.rainbow_apple.baseChance + FOOD_ITEMS.rainbow_apple.bossBonus * mult;
+  const goldenChance = FOOD_ITEMS.golden_apple.baseChance + FOOD_ITEMS.golden_apple.bossBonus * mult;
+  const appleChance = FOOD_ITEMS.apple.baseChance + FOOD_ITEMS.apple.bossBonus * mult;
+  const breadChance = FOOD_ITEMS.bread.baseChance + FOOD_ITEMS.bread.bossBonus * mult;
+
+  const roll = Math.random();
+  let picked = null;
+
+  if (roll < rainbowChance) {
+    picked = FOOD_ITEMS.rainbow_apple;
+  } else if (roll < rainbowChance + goldenChance) {
+    picked = FOOD_ITEMS.golden_apple;
+  } else if (roll < rainbowChance + goldenChance + appleChance) {
+    picked = FOOD_ITEMS.apple;
+  } else if (roll < rainbowChance + goldenChance + appleChance + breadChance) {
+    picked = FOOD_ITEMS.bread;
   }
-}
 
-function loadDB() {
-  ensureDir(dbPath);
-  if (!fs.existsSync(dbPath)) {
-    fs.writeFileSync(dbPath, JSON.stringify({}, null, 2));
-  }
-  try {
-    const parsed = JSON.parse(fs.readFileSync(dbPath, 'utf8'));
-    return parsed && typeof parsed === 'object' ? parsed : {};
-  } catch {
-    return {};
-  }
-}
-
-function saveDB(data) {
-  ensureDir(dbPath);
-  fs.writeFileSync(dbPath, JSON.stringify(data, null, 2));
-}
-
-function wipeAllUsersDB() {
-  saveDB({});
-}
-
-function getBotMaintenance() {
-  const fallback = {
-    disabled: false,
-    reason: 'Bot is currently under maintenance.',
-    updatedAt: null,
+  if (!picked) return null;
+  const qty = 1 + Math.floor(Math.random() * picked.maxQty);
+  return {
+    key: picked.key,
+    name: picked.name,
+    emoji: picked.emoji,
+    qty,
   };
-  ensureDir(settingsPath);
-  if (!fs.existsSync(settingsPath)) {
-    fs.writeFileSync(settingsPath, JSON.stringify(fallback, null, 2));
-    return fallback;
+}
+
+function rollBattleRewards(worldNum, isBoss, won) {
+  const worldMult = 1 + (worldNum - 1) * 0.25 + (isBoss ? 0.35 : 0);
+
+  if (!won) {
+    const coins = Math.max(
+      1,
+      Math.round((5 + Math.floor(Math.random() * 20)) * (1 + (worldNum - 1) * 0.1))
+    );
+    const xp = Math.max(
+      25,
+      Math.round((40 + Math.floor(Math.random() * 60)) * (1 + (worldNum - 1) * 0.1))
+    );
+    return { coins, xp, points: 0, foodDrop: null };
   }
-  try {
-    const parsed = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
-    const hasReason = typeof parsed?.reason === 'string' && parsed.reason.trim();
-    return {
-      disabled: Boolean(parsed?.disabled),
-      reason: hasReason ? parsed.reason.trim() : fallback.reason,
-      updatedAt: parsed?.updatedAt || null,
+
+  const baseCoins = 1 + Math.floor(Math.random() * 100);
+  const coins = Math.max(1, Math.round(baseCoins * worldMult));
+
+  const baseXp = 200 + Math.floor(Math.random() * 301);
+  const xp = Math.max(200, Math.round(baseXp * worldMult));
+
+  const points = isBoss ? 25 + worldNum * 2 : 10 + worldNum;
+  const foodDrop = rollFoodDrop(isBoss, won);
+
+  return { coins, xp, points, foodDrop };
+}
+
+function getUserRawDp(user) {
+  const fromUser = Number(user?.totalDragonPower);
+  if (Number.isFinite(fromUser) && fromUser > 0) return fromUser;
+  return Number(computeTotalDragonPowerRaw(user) || 0);
+}
+
+function fmtDp(raw) {
+  return `${formatDragonPower(raw)} DP`;
+}
+
+function randSeed(seed) {
+  const x = Math.sin(seed * 9301 + 49297) * 233280;
+  return x - Math.floor(x);
+}
+
+function getEnemyPool() {
+  const spawnable = DRAGONS.filter((d) => !d.betaOnly && Number(d.spawnChance || 0) > 0);
+  return spawnable.length > 0 ? spawnable : DRAGONS;
+}
+
+function makeRoster(worldNum, stageIdx, isBoss) {
+  const pool = getEnemyPool();
+  const baseSeed = worldNum * 10000 + (isBoss ? 5000 + stageIdx * 100 : stageIdx * 100);
+  const count = isBoss ? 3 : 2 + (stageIdx % 2);
+  const out = [];
+
+  for (let i = 0; i < count; i += 1) {
+    const s = baseSeed + i * 37;
+    const tpl = pool[Math.floor(randSeed(s + 1) * pool.length)];
+    const rKey = RARITIES[tpl.rarity] ? tpl.rarity : 'COMMON';
+    const rStats = RARITIES[rKey].stats;
+
+    const lvMin = Math.min(MAX_DRAGON_LEVEL, Math.max(1, worldNum * 4 + (isBoss ? 8 : 0)));
+    const lvMax = Math.min(MAX_DRAGON_LEVEL, Math.max(lvMin, lvMin + 6));
+    const level = lvMin + Math.floor(randSeed(s + 2) * (lvMax - lvMin + 1));
+
+    const worldBoost = 1 + (worldNum - 1) * 0.25 + (isBoss ? 0.35 + stageIdx * 0.08 : 0);
+    const rollRange = ({ min, max }) => {
+      const lo = Number(min ?? 10);
+      const hi = Number(max ?? lo);
+      const t = 0.25 + randSeed(s + 3) * 0.75;
+      return Math.max(1, Math.round((lo + (hi - lo) * t) * worldBoost));
     };
-  } catch {
-    return fallback;
+
+    const spdRoll = randSeed(s + 6);
+    const spdFactor =
+      spdRoll < 0.35 ? 0.25 + randSeed(s + 7) * 0.3 : 0.65 + randSeed(s + 7) * 0.5;
+    const baseSpd = Math.max(
+      1,
+      Math.round(
+        (rStats.spd.min + (rStats.spd.max - rStats.spd.min) * spdFactor) *
+          (1 + (worldNum - 1) * 0.1)
+      )
+    );
+
+    const scaled = getScaledStats({
+      level,
+      rebirths: Math.min(5, Math.floor((worldNum - 1) / 2)),
+      baseStats: {
+        hp: rollRange(rStats.hp),
+        atk: rollRange(rStats.atk),
+        def: rollRange(rStats.def),
+        spd: baseSpd,
+      },
+    });
+
+    out.push({
+      name: tpl.name,
+      level,
+      hp: scaled.hp,
+      atk: scaled.atk,
+      def: scaled.def,
+      spd: scaled.spd,
+    });
   }
+
+  return out.sort((a, b) => b.spd - a.spd);
 }
 
-function setBotMaintenance(disabled, reason = 'Bot is currently under maintenance.') {
-  ensureDir(settingsPath);
-  const cleanReason =
-    typeof reason === 'string' && reason.trim()
-      ? reason.trim()
-      : 'Bot is currently under maintenance.';
-  const next = {
-    disabled: Boolean(disabled),
-    reason: cleanReason,
-    updatedAt: Date.now(),
-  };
-  fs.writeFileSync(settingsPath, JSON.stringify(next, null, 2));
-  return next;
-}
-
-function generateUniqueUserCode(db = {}, currentId = null) {
-  const used = new Set(
-    Object.entries(db)
-      .filter(([id]) => !currentId || String(id) !== String(currentId))
-      .map(([, rec]) => String(rec?.userCode || ''))
-      .filter((code) => /^\d{7}$/.test(code))
-  );
-
-  let code = '';
-  do {
-    code = String(randInt(1000000, 9999999));
-  } while (used.has(code));
-
-  return code;
-}
-
-function computeDragonPowerValue(dragon) {
-  if (!dragon || typeof dragon !== 'object') return 0;
-  const rarityKey = RARITIES[dragon.rarity] ? dragon.rarity : 'COMMON';
-  const cfg = getDpRangeForRarity(rarityKey);
-  const basePower = Number(dragon.basePower ?? cfg.min);
-  const level = Math.max(1, Math.min(MAX_DRAGON_LEVEL, Number(dragon.level || 1)));
-  const rebirths = Math.max(0, Math.min(MAX_DRAGON_REBIRTHS, Number(dragon.rebirths || 0)));
-
-  const statSum =
-    Number(dragon.baseStats?.hp || 100) +
-    Number(dragon.baseStats?.atk || 50) +
-    Number(dragon.baseStats?.def || 20) +
-    Number(dragon.baseStats?.spd || 10);
-
-  const levelUpBonus = Math.max(0, level - 1) * statSum * cfg.levelRate;
-  const rebirthMult = 1 + rebirths * 0.3;
-
-  return Math.max(0, (basePower + levelUpBonus) * rebirthMult);
-}
-
-function computeTotalDragonPowerRaw(user) {
+function getPlayerTeamRoster(user) {
   const dragons = Array.isArray(user?.dragons) ? user.dragons : [];
-  let sum = 0;
-  for (const d of dragons) {
-    sum += computeDragonPowerValue(d);
-  }
-  return Math.max(0, Math.min(MAX_DP_RAW, sum));
-}
+  const teamIds = Array.isArray(user?.team) ? user.team : [];
+  let chosen =
+    teamIds.length > 0
+      ? dragons.filter((d) => teamIds.some((id) => Number(id) === Number(d.id)))
+      : dragons.slice(0, 3);
 
-function formatDragonPower(rawValue) {
-  const val = Math.max(0, Math.min(MAX_DP_RAW, Number(rawValue || 0)));
-  if (val >= MAX_DP_RAW) return '1ddc';
-
-  for (const item of DP_SUFFIXES) {
-    if (val >= item.value) {
-      const scaled = val / item.value;
-      const formatted =
-        scaled >= 100
-          ? scaled.toFixed(0)
-          : scaled >= 10
-            ? scaled.toFixed(1)
-            : scaled.toFixed(2);
-      return `${formatted.replace(/\.00$/, '').replace(/(\.\d)0$/, '$1')}${item.suffix}`;
-    }
-  }
-  return Math.floor(val).toLocaleString();
-}
-
-function buildMaxStatsForRarity(rarityKey) {
-  const rObj = RARITIES[rarityKey] || RARITIES.COMMON;
-  const s = rObj.stats || {};
-  return {
-    hp: Number(s.hp?.max ?? 500),
-    atk: Number(s.atk?.max ?? 105),
-    def: Number(s.def?.max ?? 50),
-    spd: Number(s.spd?.max ?? 30),
-  };
-}
-
-function buildTesterDragonsRoster(existingDragons = []) {
-  const bySpecies = new Map();
-  for (const d of existingDragons) {
-    if (d?.speciesId && !bySpecies.has(String(d.speciesId))) {
-      bySpecies.set(String(d.speciesId), d);
-    }
+  if (chosen.length === 0 && dragons.length > 0) {
+    chosen = dragons.slice(0, 3);
   }
 
-  return DRAGONS.map((species, idx) => {
-    const rarityKey = RARITIES[species.rarity] ? species.rarity : 'COMMON';
-    const dpCfg = getDpRangeForRarity(rarityKey);
-    const prev = bySpecies.get(String(species.id));
-    const isBetaSpecies =
-      String(species.id) === 'beta_dragon' || Boolean(species.hasBetaBadge);
-
+  return chosen.slice(0, 3).map((d) => {
+    const sc = getScaledStats(d);
     return {
-      ...(prev || {}),
-      id: idx + 1,
-      speciesId: species.id,
-      name: species.name,
-      icon: species.icon,
-      rarity: rarityKey,
-      shiny: true,
-      lunar: Boolean(prev?.lunar),
-      betaBadge: isBetaSpecies || Boolean(prev?.betaBadge),
-      rebirths: MAX_DRAGON_REBIRTHS,
-      level: MAX_DRAGON_LEVEL,
-      xp: 0,
-      baseStats: buildMaxStatsForRarity(rarityKey),
-      basePower: dpCfg.max,
+      id: d.id,
+      name: d.name,
+      level: Number(d.level || 1),
+      hp: Math.max(20, sc.hp),
+      atk: Math.max(10, sc.atk),
+      def: Math.max(5, sc.def),
+      spd: Math.max(5, sc.spd),
     };
   });
 }
 
-function createSnapshotForBackup(userObj) {
-  return JSON.parse(
-    JSON.stringify({
-      coins: userObj.coins,
-      dust: userObj.dust,
-      eventCoins: userObj.eventCoins,
-      betaDragonClaimed: userObj.betaDragonClaimed,
-      bracelets: userObj.bracelets,
-      equippedBracelet: userObj.equippedBracelet,
-      exoticPity: userObj.exoticPity,
-      playerLevel: userObj.playerLevel,
-      playerXp: userObj.playerXp,
-      points: userObj.points,
-      world: userObj.world,
-      worldWins: userObj.worldWins,
-      badges: userObj.badges,
-      activeDragonId: userObj.activeDragonId,
-      eggs: userObj.eggs,
-      encountersCount: userObj.encountersCount,
-      talismans: userObj.talismans,
-      items: userObj.items,
-      dragons: userObj.dragons,
-      team: userObj.team,
-      nextDragonId: userObj.nextDragonId,
-    })
-  );
-}
+function simulateSpdBattle(playerTeam, enemyRoster) {
+  const pUnits = playerTeam.map((u) => ({ ...u, side: 'player', curHp: u.hp }));
+  const eUnits = enemyRoster.map((u) => ({ ...u, side: 'enemy', curHp: u.hp }));
+  const allUnits = [...pUnits, ...eUnits].sort((a, b) => b.spd - a.spd);
+  const rows = [];
 
-function normalizeBanInfo(rawBan) {
-  if (!rawBan || typeof rawBan !== 'object' || !rawBan.active) return null;
-  const hasReason = typeof rawBan.reason === 'string' && rawBan.reason.trim();
-  return {
-    active: true,
-    permanent: Boolean(rawBan.permanent),
-    expiresAt: rawBan.permanent ? null : Number(rawBan.expiresAt || 0) || null,
-    reason: hasReason ? rawBan.reason.trim() : 'Banned by admin',
-    bannedAt: Number(rawBan.bannedAt || Date.now()),
-  };
-}
+  for (let round = 1; round <= 12; round += 1) {
+    const aliveP = pUnits.filter((u) => u.curHp > 0);
+    const aliveE = eUnits.filter((u) => u.curHp > 0);
+    if (aliveP.length === 0 || aliveE.length === 0) break;
 
-function normalizeDragonItem(d, idx) {
-  const rarityKey = RARITIES[d.rarity] ? d.rarity : 'COMMON';
-  const level = Math.max(1, Math.min(MAX_DRAGON_LEVEL, Number(d.level || 1)));
-  const rebirths = Math.max(0, Math.min(MAX_DRAGON_REBIRTHS, Number(d.rebirths || 0)));
-  const baseStats =
-    d.baseStats && typeof d.baseStats === 'object'
-      ? {
-          hp: Number(d.baseStats.hp ?? 100),
-          atk: Number(d.baseStats.atk ?? 50),
-          def: Number(d.baseStats.def ?? 20),
-          spd: Number(d.baseStats.spd ?? 10),
-        }
-      : { hp: 100, atk: 50, def: 20, spd: 10 };
+    for (const actor of allUnits) {
+      if (actor.curHp <= 0) continue;
+      const targets =
+        actor.side === 'player'
+          ? eUnits.filter((u) => u.curHp > 0)
+          : pUnits.filter((u) => u.curHp > 0);
+      if (targets.length === 0) break;
 
-  const dpInfo = getDpRangeForRarity(rarityKey);
-  const basePower =
-    typeof d.basePower === 'number' && Number.isFinite(d.basePower)
-      ? d.basePower
-      : randInt(dpInfo.min, dpInfo.max);
+      const target = targets[0];
+      const dmg = Math.max(10, Math.round(actor.atk * (100 / (100 + target.def * 0.6))));
+      target.curHp = Math.max(0, target.curHp - dmg);
 
-  const isBeta = String(d.speciesId || '') === 'beta_dragon' || Boolean(d.betaBadge);
-
-  return {
-    ...d,
-    id: Number(d.id || idx + 1),
-    speciesId: d.speciesId || d.id || 'maiden',
-    name: d.name || 'Maiden',
-    icon: d.icon || '<a:MaidenDragon:1576849741134823545>',
-    rarity: rarityKey,
-    shiny: isBeta ? true : Boolean(d.shiny),
-    lunar: Boolean(d.lunar),
-    betaBadge: isBeta,
-    rebirths,
-    level,
-    xp: Math.max(0, Number(d.xp || 0)),
-    baseStats,
-    basePower,
-  };
-}
-
-function normalizeUserRecord(raw = {}, existingDb = null, userId = null) {
-  const u = raw && typeof raw === 'object' ? raw : {};
-  const dragons = Array.isArray(u.dragons) ? u.dragons : [];
-  const team = Array.isArray(u.team) ? u.team : [];
-  const badges = Array.isArray(u.badges) ? u.badges : [];
-  const eggs = Array.isArray(u.eggs) ? u.eggs : [];
-
-  const existingCode = String(u.userCode || '').trim();
-  const userCode = /^\d{7}$/.test(existingCode)
-    ? existingCode
-    : generateUniqueUserCode(existingDb || {}, userId);
-
-  const isTester = Boolean(u.testerMode);
-  const testerBackup =
-    u.testerBackup && typeof u.testerBackup === 'object' ? u.testerBackup : null;
-
-  const normalizedDragons = isTester
-    ? buildTesterDragonsRoster(dragons)
-    : dragons.map(normalizeDragonItem);
-
-  const activeDragonId =
-    typeof u.activeDragonId === 'number' &&
-    normalizedDragons.some((d) => d.id === u.activeDragonId)
-      ? u.activeDragonId
-      : normalizedDragons[0]?.id || null;
-
-  const normalizedBracelets = {
-    common_bracelet: 0,
-    blue_bracelet: 0,
-    green_bracelet: 0,
-    ruby_bracelet: 0,
-    lunar_bracelet: 0,
-    ...(u.bracelets && typeof u.bracelets === 'object' ? u.bracelets : {}),
-  };
-
-  const hasBraceletStock =
-    typeof u.equippedBracelet === 'string' &&
-    Object.prototype.hasOwnProperty.call(normalizedBracelets, u.equippedBracelet) &&
-    Number(normalizedBracelets[u.equippedBracelet] || 0) > 0;
-
-  const user = {
-    userCode,
-    ban: normalizeBanInfo(u.ban),
-    testerMode: isTester,
-    testerBackup,
-    betaDragonClaimed: Boolean(u.betaDragonClaimed),
-    coins: isTester
-      ? TESTER_INFINITE_AMOUNT
-      : Number.isFinite(Number(u.coins))
-        ? Math.max(0, Number(u.coins))
-        : 200,
-    dust: isTester
-      ? TESTER_INFINITE_AMOUNT
-      : Number.isFinite(Number(u.dust))
-        ? Math.max(0, Number(u.dust))
-        : 0,
-    eventCoins: isTester
-      ? TESTER_INFINITE_AMOUNT
-      : Number.isFinite(Number(u.eventCoins))
-        ? Math.max(0, Number(u.eventCoins))
-        : 0,
-    bracelets: normalizedBracelets,
-    equippedBracelet: hasBraceletStock ? u.equippedBracelet : null,
-    exoticPity: Number.isFinite(Number(u.exoticPity)) ? Number(u.exoticPity) : 0,
-    playerLevel: isTester
-      ? MAX_PLAYER_LEVEL
-      : Math.max(1, Math.min(MAX_PLAYER_LEVEL, Number(u.playerLevel || 1))),
-    playerXp: Math.max(0, Number(u.playerXp || 0)),
-    points: Number.isFinite(Number(u.points)) ? Math.max(0, Number(u.points)) : 0,
-    world: Math.max(1, Number(u.world || 1)),
-    worldWins: Math.max(0, Number(u.worldWins || 0)),
-    badges,
-    activeDragonId,
-    eggs,
-    encountersCount: Math.max(0, Number(u.encountersCount || 0)),
-    talismans: isTester
-      ? {
-          common: TESTER_INFINITE_AMOUNT,
-          rare: TESTER_INFINITE_AMOUNT,
-          epic: TESTER_INFINITE_AMOUNT,
-          master: TESTER_INFINITE_AMOUNT,
-          exotic: TESTER_INFINITE_AMOUNT,
-        }
-      : {
-          common: 0,
-          rare: 0,
-          epic: 0,
-          master: 0,
-          exotic: 0,
-          ...(u.talismans && typeof u.talismans === 'object' ? u.talismans : {}),
-        },
-    items: {
-      apple: 0,
-      bread: 0,
-      golden_apple: 0,
-      rainbow_apple: 0,
-      ...(u.items && typeof u.items === 'object' ? u.items : {}),
-    },
-    dragons: normalizedDragons,
-    team: isTester ? normalizedDragons.slice(0, 3).map((d) => d.id) : team,
-    nextDragonId: normalizedDragons.length + 1,
-  };
-
-  user.totalDragonPower = computeTotalDragonPowerRaw(user);
-  return user;
-}
-
-function grantBetaTesterDragonOnce(userId) {
-  let granted = false;
-  let betaDragon = null;
-
-  updateUser(userId, (u) => {
-    const backup =
-      u.testerBackup && typeof u.testerBackup === 'object' ? u.testerBackup : null;
-    if (u.betaDragonClaimed || backup?.betaDragonClaimed) {
-      return u;
-    }
-
-    const betaSpecies = DRAGONS.find((d) => d.id === 'beta_dragon') || {
-      id: 'beta_dragon',
-      name: 'Beta Dragon',
-      icon: '<a:Betatesters:1577456524131832029>',
-      rarity: 'EVENT',
-    };
-
-    const newDragon = {
-      id: 1,
-      speciesId: betaSpecies.id,
-      name: betaSpecies.name,
-      icon: betaSpecies.icon,
-      rarity: 'EVENT',
-      shiny: true,
-      lunar: false,
-      betaBadge: true,
-      rebirths: 0,
-      level: 1,
-      xp: 0,
-      baseStats: buildMaxStatsForRarity('EVENT'),
-      basePower: getDpRangeForRarity('EVENT').max,
-      caughtAt: new Date().toLocaleString('en-US', {
-        year: 'numeric',
-        month: 'short',
-        day: '2-digit',
-        hour: '2-digit',
-        minute: '2-digit',
-      }),
-    };
-
-    u.betaDragonClaimed = true;
-    betaDragon = newDragon;
-
-    if (backup) {
-      const bDragons = Array.isArray(backup.dragons) ? [...backup.dragons] : [];
-      newDragon.id = bDragons.length + 1;
-      bDragons.push(newDragon);
-      backup.betaDragonClaimed = true;
-      backup.dragons = bDragons;
-      backup.nextDragonId = bDragons.length + 1;
-      if (!backup.activeDragonId) backup.activeDragonId = newDragon.id;
-      u.testerBackup = backup;
-    } else {
-      const mainDragons = Array.isArray(u.dragons) ? [...u.dragons] : [];
-      newDragon.id = mainDragons.length + 1;
-      mainDragons.push(newDragon);
-      u.dragons = mainDragons;
-      u.nextDragonId = mainDragons.length + 1;
-      if (!u.activeDragonId) u.activeDragonId = newDragon.id;
-    }
-
-    granted = true;
-    return u;
-  });
-
-  return { granted, dragon: betaDragon };
-}
-
-function enableTesterMode(userId) {
-  const betaResult = grantBetaTesterDragonOnce(userId);
-  let resultUser = null;
-  updateUser(userId, (u) => {
-    const backup =
-      u.testerMode && u.testerBackup ? u.testerBackup : createSnapshotForBackup(u);
-    const roster = buildTesterDragonsRoster(u.dragons || []);
-    const next = {
-      ...u,
-      testerMode: true,
-      testerBackup: backup,
-      coins: TESTER_INFINITE_AMOUNT,
-      dust: TESTER_INFINITE_AMOUNT,
-      eventCoins: TESTER_INFINITE_AMOUNT,
-      playerLevel: MAX_PLAYER_LEVEL,
-      playerXp: 0,
-      dragons: roster,
-      activeDragonId: roster[0]?.id || null,
-      team: roster.slice(0, 3).map((d) => d.id),
-      nextDragonId: roster.length + 1,
-    };
-    resultUser = next;
-    return next;
-  });
-  return {
-    user: resultUser || getUser(userId),
-    betaGranted: betaResult.granted,
-    betaDragon: betaResult.dragon,
-  };
-}
-
-function disableTesterMode(userId) {
-  const db = loadDB();
-  const key = String(userId);
-  const current = normalizeUserRecord(db[key], db, key);
-
-  if (!current.testerMode && !current.testerBackup) {
-    return { restored: false, user: current };
-  }
-
-  const backup = current.testerBackup || {};
-  const restoredRaw = {
-    ...backup,
-    userCode: current.userCode,
-    ban: current.ban,
-    betaDragonClaimed:
-      current.betaDragonClaimed || Boolean(backup.betaDragonClaimed),
-    testerMode: false,
-    testerBackup: null,
-  };
-
-  db[key] = normalizeUserRecord(restoredRaw, db, key);
-  saveDB(db);
-
-  return { restored: true, user: normalizeUserRecord(db[key], db, key) };
-}
-
-function getRankInfo(points) {
-  const p = Math.max(0, Number(points || 0));
-  for (const tier of RANK_TIERS) {
-    if (p >= tier.min && p <= tier.max) return tier;
-  }
-  return RANK_TIERS[RANK_TIERS.length - 1];
-}
-
-function getUserLeaderboardPosition(userId) {
-  const db = loadDB();
-  const entries = Object.entries(db).map(([id, raw]) => ({
-    id,
-    points: Math.max(0, Number(raw?.points || 0)),
-    dp: Math.max(0, Number(raw?.totalDragonPower || 0)),
-  }));
-
-  entries.sort((a, b) => {
-    if (b.points !== a.points) return b.points - a.points;
-    return b.dp - a.dp;
-  });
-
-  const idx = entries.findIndex((e) => e.id === String(userId));
-  return idx === -1 ? Math.max(1, entries.length) : idx + 1;
-}
-
-function getUser(userId) {
-  const db = loadDB();
-  const key = String(userId);
-  const normalized = normalizeUserRecord(db[key], db, key);
-  db[key] = normalized;
-  saveDB(db);
-  return normalizeUserRecord(db[key], db, key);
-}
-
-function updateUser(userId, updater) {
-  const db = loadDB();
-  const key = String(userId);
-  const current = normalizeUserRecord(db[key], db, key);
-  const next =
-    typeof updater === 'function' ? updater(current) : { ...current, ...updater };
-  db[key] = normalizeUserRecord(next, db, key);
-  saveDB(db);
-  return normalizeUserRecord(db[key], db, key);
-}
-
-function findUserByUserCode(userCode) {
-  const cleanCode = String(userCode || '').trim();
-  if (!/^\d{7}$/.test(cleanCode)) return null;
-
-  const db = loadDB();
-  let changed = false;
-
-  for (const [discordId, rawRecord] of Object.entries(db)) {
-    const normalized = normalizeUserRecord(rawRecord, db, discordId);
-    if (JSON.stringify(rawRecord) !== JSON.stringify(normalized)) {
-      db[discordId] = normalized;
-      changed = true;
-    }
-    if (String(normalized.userCode) === cleanCode) {
-      if (changed) saveDB(db);
-      return { discordId, userCode: normalized.userCode, user: normalized };
+      if (actor.side === 'player' && rows.length < 3) {
+        rows.push({ round: `Round ${round}`, actor: actor.name, dmg });
+      }
     }
   }
 
-  if (changed) saveDB(db);
+  const pAlive = pUnits.some((u) => u.curHp > 0);
+  const eAllDead = eUnits.every((u) => u.curHp <= 0);
+  const pHpRatio =
+    pUnits.reduce((s, u) => s + u.curHp, 0) / Math.max(1, pUnits.reduce((s, u) => s + u.hp, 0));
+  const eHpRatio =
+    eUnits.reduce((s, u) => s + u.curHp, 0) / Math.max(1, eUnits.reduce((s, u) => s + u.hp, 0));
+
+  const won = pAlive && (eAllDead || pHpRatio >= eHpRatio);
+  return { won, rows };
+}
+
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+function buildBattleCardAttachment(card) {
+  if (!CanvasLib || !card) return null;
+
+  const width = 760;
+  const height = 840;
+  const canvas = CanvasLib.createCanvas(width, height);
+  const ctx = canvas.getContext('2d');
+
+  ctx.fillStyle = '#090b0f';
+  ctx.fillRect(0, 0, width, height);
+
+  ctx.font = 'bold 46px Sans';
+  ctx.fillStyle = card.won ? '#2ecc71' : '#e74c3c';
+  ctx.fillText(card.won ? 'VICTORY' : 'DEFEAT', 52, 82);
+
+  const badgeText = card.isBoss ? 'BOSS BATTLE' : 'NPC BATTLE';
+  ctx.font = 'bold 20px Sans';
+  const badgeW = ctx.measureText(badgeText).width + 36;
+  const badgeX = width - 52 - badgeW;
+  roundRect(ctx, badgeX, 46, badgeW, 42, 21);
+  ctx.fillStyle = card.won ? '#0f291e' : '#2b1215';
+  ctx.fill();
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = card.won ? '#2ecc71' : '#e74c3c';
+  ctx.stroke();
+  ctx.fillStyle = card.won ? '#2ecc71' : '#ff6b6b';
+  ctx.fillText(badgeText, badgeX + 18, 74);
+
+  ctx.font = 'bold 30px Sans';
+  ctx.fillStyle = '#f3f4f6';
+  ctx.fillText('Battle Performance', 52, 160);
+
+  const rows =
+    card.rows.length > 0
+      ? card.rows
+      : [{ round: 'Round 1', actor: 'Dragon', dmg: 0 }];
+
+  rows.forEach((r, idx) => {
+    const y = 225 + idx * 62;
+    ctx.font = '26px Sans';
+    ctx.fillStyle = '#9ca3af';
+    ctx.fillText(r.round, 52, y);
+
+    ctx.font = 'bold 28px Sans';
+    ctx.fillStyle = '#f9fafb';
+    ctx.fillText(r.actor, 275, y);
+
+    const dmgStr = `${r.dmg} DMG`;
+    ctx.font = 'bold 28px Sans';
+    ctx.fillStyle = card.won ? '#2ecc71' : '#f87171';
+    const dmgW = ctx.measureText(dmgStr).width;
+    ctx.fillText(dmgStr, width - 52 - dmgW, y);
+  });
+
+  ctx.strokeStyle = '#1f242d';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(52, 435);
+  ctx.lineTo(width - 52, 435);
+  ctx.stroke();
+
+  ctx.font = 'bold 30px Sans';
+  ctx.fillStyle = '#f3f4f6';
+  ctx.fillText('Battle Rewards', 52, 492);
+
+  const foodVal = card.foodDrop ? `+${card.foodDrop.qty}` : '0';
+  const foodSub = card.foodDrop ? card.foodDrop.name : 'No Food Drop';
+
+  const cards = [
+    { val: `+${card.coins}`, label: 'Dragon Coins', color: '#f59e0b', x: 52, y: 525 },
+    { val: `+${card.xp}`, label: 'Dragon EXP', color: '#a855f7', x: 396, y: 525 },
+    { val: foodVal, label: foodSub, color: '#22c55e', x: 52, y: 672 },
+    { val: `+${card.points}`, label: 'Rank Points', color: '#fbbf24', x: 396, y: 672 },
+  ];
+
+  const boxW = 312;
+  const boxH = 124;
+
+  for (const b of cards) {
+    roundRect(ctx, b.x, b.y, boxW, boxH, 16);
+    ctx.fillStyle = '#141820';
+    ctx.fill();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = '#232936';
+    ctx.stroke();
+
+    ctx.font = 'bold 38px Sans';
+    ctx.fillStyle = b.color;
+    ctx.fillText(b.val, b.x + 24, b.y + 58);
+
+    ctx.font = '21px Sans';
+    ctx.fillStyle = '#9ca3af';
+    ctx.fillText(b.label, b.x + 24, b.y + 98);
+  }
+
+  return new AttachmentBuilder(canvas.toBuffer('image/png'), { name: 'battle_card.png' });
+}
+
+function getImage(fileName) {
+  if (!fileName) return null;
+  const dirs = [
+    path.join(__dirname, '../assets/journey'),
+    path.join(__dirname, '../assets'),
+    path.join(__dirname, '../images'),
+  ];
+  for (const d of dirs) {
+    const exact = path.join(d, fileName);
+    if (fs.existsSync(exact)) return new AttachmentBuilder(exact, { name: fileName });
+    if (fs.existsSync(d)) {
+      const hit = fs.readdirSync(d).find((f) => f.toLowerCase() === fileName.toLowerCase());
+      if (hit) return new AttachmentBuilder(path.join(d, hit), { name: hit });
+    }
+  }
   return null;
 }
 
-function getBanStatus(userId) {
-  const user = getUser(userId);
-  if (!user.ban || !user.ban.active) {
-    return { banned: false, ban: null };
-  }
+function getProgress(user, worldNum, worldObj) {
+  const st = user?.journey?.[String(worldNum)] || {};
+  const defNpcs = new Set(
+    (Array.isArray(st.defeatedNpcs) ? st.defeatedNpcs : [])
+      .map(Number)
+      .filter((n) => Number.isInteger(n) && n >= 0 && n < worldObj.npcs.length)
+  );
+  let nextNpc = 0;
+  while (nextNpc < worldObj.npcs.length && defNpcs.has(nextNpc)) nextNpc += 1;
 
-  const expired =
-    !user.ban.permanent &&
-    user.ban.expiresAt &&
-    Date.now() >= Number(user.ban.expiresAt);
+  const allNpcs = defNpcs.size >= worldObj.npcs.length;
+  const defBosses = new Set(
+    (Array.isArray(st.defeatedBosses) ? st.defeatedBosses : [])
+      .map(Number)
+      .filter((b) => Number.isInteger(b) && b >= 0 && b < worldObj.bosses.length)
+  );
+  let nextBoss = 0;
+  while (nextBoss < worldObj.bosses.length && defBosses.has(nextBoss)) nextBoss += 1;
 
-  if (expired) {
-    updateUser(userId, (u) => {
-      u.ban = null;
-      return u;
-    });
-    return { banned: false, ban: null };
-  }
+  const allBosses = defBosses.size >= worldObj.bosses.length;
+  const ultDone = Boolean(st.ultimateDefeated);
+  const total = worldObj.npcs.length + worldObj.bosses.length + (worldObj.ultimateBoss ? 1 : 0);
+  const done =
+    defNpcs.size + defBosses.size + (worldObj.ultimateBoss && ultDone ? 1 : 0);
+  const pct = total > 0 ? Math.round((done / total) * 100) : 0;
 
-  return { banned: true, ban: user.ban };
+  return { defNpcs, nextNpc, allNpcs, defBosses, nextBoss, allBosses, ultDone, pct };
 }
 
-function hasCaughtSpeciesBefore(user, speciesId) {
-  return (user.dragons || []).some((d) => d.speciesId === speciesId);
-}
+function buildEmbed(
+  worldNum,
+  worldObj,
+  st,
+  userDp,
+  fileName,
+  focusText = '',
+  battleCard = null
+) {
+  if (battleCard) {
+    const cardEmbed = new EmbedBuilder()
+      .setColor(battleCard.won ? 0x2ecc71 : 0xe74c3c)
+      .setFooter({ text: `World ${worldNum} ${worldObj.name} • Progress: ${st.pct}%` });
 
-function addDragonToUser(userId, species, baseStats, isShiny = false, options = {}) {
-  let createdDragon = null;
-  let isFirstTime = false;
-  let coinReward = 75;
+    if (fileName) {
+      cardEmbed.setImage(`attachment://${fileName}`);
+    } else {
+      const perfLines = battleCard.rows
+        .map((r) => `${r.round} | ${r.actor} | ${r.dmg} DMG`)
+        .join('\n');
+      const foodText = battleCard.foodDrop
+        ? `${battleCard.foodDrop.emoji} +${battleCard.foodDrop.qty} ${battleCard.foodDrop.name}`
+        : 'None';
+      cardEmbed
+        .setTitle(`${battleCard.won ? 'VICTORY' : 'DEFEAT'} — ${battleCard.targetLabel}`)
+        .setDescription(
+          `**Battle Performance**\n${perfLines}\n\n` +
+            `**Battle Rewards**\n` +
+            `+${battleCard.coins} Dragon Coins | +${battleCard.xp} Dragon EXP | ` +
+            `${foodText} | +${battleCard.points} Rank Points`
+        );
+    }
+    return cardEmbed;
+  }
 
-  updateUser(userId, (user) => {
-    isFirstTime = !hasCaughtSpeciesBefore(user, species.id);
-    const id = Number(user.nextDragonId || 1);
-    const rarityKey = RARITIES[species.rarity] ? species.rarity : 'COMMON';
-    const dpCfg = getDpRangeForRarity(rarityKey);
-    const isBetaSpecies =
-      String(species.id) === 'beta_dragon' || Boolean(options.betaBadge);
+  const ready = userDp >= worldObj.reqDp;
+  const npcNext =
+    st.nextNpc < worldObj.npcs.length
+      ? `${worldObj.npcs[st.nextNpc]} (${st.defNpcs.size}/${worldObj.npcs.length})`
+      : `All Defeated (${worldObj.npcs.length}/${worldObj.npcs.length})`;
 
-    createdDragon = {
-      id,
-      speciesId: species.id,
-      name: species.name,
-      icon: species.icon,
-      rarity: rarityKey,
-      shiny: isBetaSpecies ? true : Boolean(isShiny),
-      lunar: Boolean(options.lunar),
-      betaBadge: isBetaSpecies,
-      rebirths: 0,
-      level: 1,
-      xp: 0,
-      baseStats: {
-        hp: Number(baseStats?.hp ?? 100),
-        atk: Number(baseStats?.atk ?? 50),
-        def: Number(baseStats?.def ?? 20),
-        spd: Number(baseStats?.spd ?? 10),
+  const bossNext = worldObj.ultimateBoss
+    ? `${worldObj.bosses[Math.min(st.nextBoss, worldObj.bosses.length - 1)]} (${st.defBosses.size}/${worldObj.bosses.length}) | Final: ${worldObj.ultimateBoss}`
+    : `${worldObj.bosses[0]} (${st.defBosses.size}/${worldObj.bosses.length})`;
+
+  const embed = new EmbedBuilder()
+    .setColor(worldObj.color)
+    .setTitle(`World ${worldNum} ${worldObj.name}`)
+    .setDescription(
+      `${worldObj.description}\n\n` +
+        `Required: **${fmtDp(worldObj.reqDp)}** | Your DP: **${fmtDp(userDp)}** ${ready ? '[Ready]' : '[Locked]'}` +
+        (focusText ? `\n\n${focusText}` : '')
+    )
+    .addFields(
+      {
+        name: 'Select NPC',
+        value: `Next: ${npcNext}\nDefeat NPCs in order to unlock the next.`,
+        inline: false,
       },
-      basePower: randInt(dpCfg.min, dpCfg.max),
-      caughtAt: new Date().toLocaleString('en-US', {
-        year: 'numeric',
-        month: 'short',
-        day: '2-digit',
-        hour: '2-digit',
-        minute: '2-digit',
-      }),
-    };
-
-    user.dragons.push(createdDragon);
-    if (!user.activeDragonId) user.activeDragonId = createdDragon.id;
-    user.nextDragonId = id + 1;
-    coinReward = isFirstTime ? 150 : 75;
-    user.coins = Number(user.coins || 0) + coinReward;
-    return user;
-  });
-
-  return { dragon: createdDragon, isFirstTime, coinReward };
-}
-
-// Semi-hard player XP curve
-function getRequiredPlayerXp(level) {
-  const lvl = Math.max(1, Math.min(MAX_PLAYER_LEVEL, Number(level || 1)));
-  return Math.floor(250 * Math.pow(1.35, lvl - 1));
-}
-
-function capQty(raw, maxCap) {
-  return Math.max(1, Math.min(maxCap, Math.floor(Number(raw || 1))));
-}
-
-function rollSingleLevelUpReward(playerLevel) {
-  const lvl = Math.max(1, Math.min(MAX_PLAYER_LEVEL, Number(playerLevel || 1)));
-  const cat = randInt(1, 3);
-  const cap = (n) => Math.max(1, Math.min(20, n));
-
-  if (lvl <= 10) {
-    if (cat === 1) {
-      const pool = ['common', 'rare'];
-      const key = pool[randInt(0, pool.length - 1)];
-      const qty = cap(randInt(1, 5));
-      return {
-        type: 'talisman',
-        key,
-        qty,
-        label: `+${qty} ${key[0].toUpperCase()}${key.slice(1)} Talisman`,
-      };
-    }
-    if (cat === 2) {
-      const qty = cap(randInt(1, 2));
-      return {
-        type: 'egg',
-        qty,
-        hatchRequired: randInt(1, 20),
-        label: `+${qty} ${EGG_ICON} Dragon Egg`,
-      };
-    }
-    const coins = randInt(200, 600);
-    return {
-      type: 'coins',
-      qty: coins,
-      label: `+${coins.toLocaleString()} Dragon Coins`,
-    };
-  }
-
-  if (lvl <= 20) {
-    if (cat === 1) {
-      const pool = ['common', 'rare', 'epic'];
-      const key = pool[randInt(0, pool.length - 1)];
-      const qty = cap(randInt(1, 7));
-      return {
-        type: 'talisman',
-        key,
-        qty,
-        label: `+${qty} ${key[0].toUpperCase()}${key.slice(1)} Talisman`,
-      };
-    }
-    if (cat === 2) {
-      const qty = cap(randInt(1, 4));
-      return {
-        type: 'egg',
-        qty,
-        hatchRequired: randInt(1, 20),
-        label: `+${qty} ${EGG_ICON} Dragon Egg`,
-      };
-    }
-    const coins = randInt(350, 700);
-    return {
-      type: 'coins',
-      qty: coins,
-      label: `+${coins.toLocaleString()} Dragon Coins`,
-    };
-  }
-
-  if (lvl <= 50) {
-    if (cat === 1) {
-      const pool = ['common', 'rare', 'epic', 'master'];
-      const key = pool[randInt(0, pool.length - 1)];
-      const qty = cap(randInt(1, 10));
-      return {
-        type: 'talisman',
-        key,
-        qty,
-        label: `+${qty} ${key[0].toUpperCase()}${key.slice(1)} Talisman`,
-      };
-    }
-    if (cat === 2) {
-      const qty = cap(randInt(1, 6));
-      return {
-        type: 'egg',
-        qty,
-        hatchRequired: randInt(1, 20),
-        label: `+${qty} ${EGG_ICON} Dragon Egg`,
-      };
-    }
-    const coins = randInt(500, 1200);
-    return {
-      type: 'coins',
-      qty: coins,
-      label: `+${coins.toLocaleString()} Dragon Coins`,
-    };
-  }
-
-  if (cat === 1) {
-    const pool = ['common', 'rare', 'epic', 'master', 'exotic'];
-    const key = pool[randInt(0, pool.length - 1)];
-    const qty = cap(randInt(10, 16));
-    return {
-      type: 'talisman',
-      key,
-      qty,
-      label: `+${qty} ${key[0].toUpperCase()}${key.slice(1)} Talisman`,
-    };
-  }
-  if (cat === 2) {
-    const qty = cap(randInt(1, 15));
-    return {
-      type: 'egg',
-      qty,
-      hatchRequired: randInt(1, 20),
-      label: `+${qty} ${EGG_ICON} Dragon Egg`,
-    };
-  }
-  const coins = randInt(1000, 2500);
-  return {
-    type: 'coins',
-    qty: coins,
-    label: `+${coins.toLocaleString()} Dragon Coins`,
-  };
-}
-
-function grantPlayerExp(userId, xpGain) {
-  const gain = Math.max(1, Number(xpGain || 0));
-  const levelUps = [];
-
-  updateUser(userId, (user) => {
-    if (user.playerLevel >= MAX_PLAYER_LEVEL) {
-      user.playerLevel = MAX_PLAYER_LEVEL;
-      user.playerXp = 0;
-      return user;
-    }
-
-    user.playerXp = Number(user.playerXp || 0) + gain;
-
-    while (user.playerLevel < MAX_PLAYER_LEVEL) {
-      const req = getRequiredPlayerXp(user.playerLevel);
-      if (user.playerXp < req) break;
-
-      user.playerXp -= req;
-      user.playerLevel += 1;
-
-      const reward = rollSingleLevelUpReward(user.playerLevel);
-      if (reward.type === 'talisman') {
-        const cur = Number(user.talismans[reward.key] || 0);
-        user.talismans[reward.key] = cur + reward.qty;
-      } else if (reward.type === 'egg') {
-        const eggsToAdd = capQty(reward.qty, 20);
-        for (let i = 0; i < eggsToAdd; i += 1) {
-          user.eggs.push({
-            id: `${Date.now()}_${i}_${Math.random().toString(36).slice(2, 7)}`,
-            status: 'hold',
-            encountersProgress: 0,
-            encountersRequired: reward.hatchRequired || randInt(1, 20),
-          });
-        }
-      } else if (reward.type === 'coins') {
-        user.coins = Number(user.coins || 0) + reward.qty;
+      {
+        name: 'Select Boss',
+        value: `Next: ${bossNext}\nDefeat all NPCs and previous bosses first.`,
+        inline: false,
+      },
+      {
+        name: 'World Progression',
+        value: `${st.pct}%`,
+        inline: false,
       }
+    )
+    .setFooter({ text: `World ${worldNum}/10 • Higher SPD attacks first` });
 
-      levelUps.push({ newLevel: user.playerLevel, reward });
-    }
-
-    if (user.playerLevel >= MAX_PLAYER_LEVEL) {
-      user.playerLevel = MAX_PLAYER_LEVEL;
-      user.playerXp = 0;
-    }
-
-    return user;
-  });
-
-  return levelUps;
+  if (fileName) embed.setImage(`attachment://${fileName}`);
+  return embed;
 }
 
-function adjustUserPoints(userId, delta) {
-  const amount = Number(delta || 0);
-  let newPoints = 0;
-  updateUser(userId, (user) => {
-    user.points = Math.max(0, Number(user.points || 0) + amount);
-    newPoints = user.points;
-    return user;
+function buildNpcSelectRow(worldObj, st, userDp) {
+  const lockedByDp = userDp < worldObj.reqDp;
+  const menu = new StringSelectMenuBuilder()
+    .setCustomId('j_pick_npc')
+    .setPlaceholder(lockedByDp ? `Locked: Need ${fmtDp(worldObj.reqDp)}` : 'Select NPC')
+    .setDisabled(lockedByDp);
+
+  worldObj.npcs.forEach((name, idx) => {
+    const done = st.defNpcs.has(idx);
+    const open = idx <= st.nextNpc;
+    const tag = done ? 'Defeated' : open ? 'Unlocked' : 'Locked';
+    menu.addOptions(
+      new StringSelectMenuOptionBuilder()
+        .setLabel(`${idx + 1}. ${name}`)
+        .setDescription(tag)
+        .setValue(`npc_${idx}`)
+    );
   });
-  return { points: newPoints, rank: getRankInfo(newPoints) };
+
+  return new ActionRowBuilder().addComponents(menu);
 }
 
-function getAllUsersMap() {
-  return loadDB();
+function buildBossSelectRow(worldObj, st, userDp) {
+  const locked = userDp < worldObj.reqDp || !st.allNpcs;
+  const menu = new StringSelectMenuBuilder()
+    .setCustomId('j_pick_boss')
+    .setPlaceholder(locked ? 'Select Boss (Defeat all NPCs & meet DP first)' : 'Select Boss')
+    .setDisabled(locked);
+
+  worldObj.bosses.forEach((name, idx) => {
+    const done = st.defBosses.has(idx);
+    const open = st.allNpcs && idx <= st.nextBoss;
+    const tag = done ? 'Defeated' : open ? 'Unlocked' : 'Locked';
+    menu.addOptions(
+      new StringSelectMenuOptionBuilder()
+        .setLabel(`${idx + 1}. ${name}`)
+        .setDescription(tag)
+        .setValue(`boss_${idx}`)
+    );
+  });
+
+  if (worldObj.ultimateBoss) {
+    const ultOpen = st.allNpcs && st.allBosses;
+    const ultTag = st.ultDone ? 'Defeated' : ultOpen ? 'Unlocked' : 'Locked';
+    menu.addOptions(
+      new StringSelectMenuOptionBuilder()
+        .setLabel(`Ultimate: ${worldObj.ultimateBoss}`)
+        .setDescription(ultTag)
+        .setValue('boss_ult')
+    );
+  }
+
+  return new ActionRowBuilder().addComponents(menu);
+}
+
+function buildActionRow(worldNum, hasSelection) {
+  return new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId('j_fight')
+      .setLabel('Fight')
+      .setStyle(ButtonStyle.Danger)
+      .setDisabled(!hasSelection),
+    new ButtonBuilder()
+      .setCustomId('j_retreat')
+      .setLabel('Retreat')
+      .setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId('j_prev')
+      .setLabel('Prev World')
+      .setStyle(ButtonStyle.Secondary)
+      .setDisabled(worldNum <= 1),
+    new ButtonBuilder()
+      .setCustomId('j_next')
+      .setLabel('Next World')
+      .setStyle(ButtonStyle.Secondary)
+      .setDisabled(worldNum >= 10)
+  );
 }
 
 module.exports = {
-  DP_BASE_RANGES,
-  RANK_TIERS,
-  EGG_ICON,
-  REBIRTH_ICON,
-  MAX_PLAYER_LEVEL,
-  MAX_DRAGON_LEVEL,
-  MAX_DRAGON_REBIRTHS,
-  TESTER_INFINITE_AMOUNT,
-  randInt,
-  loadDB,
-  saveDB,
-  wipeAllUsersDB,
-  getBotMaintenance,
-  setBotMaintenance,
-  enableTesterMode,
-  disableTesterMode,
-  grantBetaTesterDragonOnce,
-  getUser,
-  updateUser,
-  findUserByUserCode,
-  getBanStatus,
-  hasCaughtSpeciesBefore,
-  addDragonToUser,
-  computeDragonPowerValue,
-  computeTotalDragonPowerRaw,
-  formatDragonPower,
-  getRankInfo,
-  getUserLeaderboardPosition,
-  getRequiredPlayerXp,
-  rollSingleLevelUpReward,
-  grantPlayerExp,
-  adjustUserPoints,
-  getAllUsersMap,
+  name: 'journey',
+  aliases: ['realm', 'adventure', 'worlds'],
+  description: 'Explore Worlds 1-10 with DP requirements, NPC/Boss select menus, and SPD battles',
+  async execute(message, args) {
+    const userId = message.author.id;
+    let user = getUser(userId);
+    const argNum = Number(args?.[0]);
+    let worldNum =
+      Number.isInteger(argNum) && argNum >= 1 && argNum <= 10
+        ? argNum
+        : Math.min(10, Math.max(1, Number(user?.world || 1)));
+
+    let focusText = '';
+    let selectedTarget = null;
+    let battleCard = null;
+
+    const render = () => {
+      user = getUser(userId);
+      const userDp = getUserRawDp(user);
+      const worldObj = WORLD_DATA[worldNum] || WORLD_DATA[1];
+      const st = getProgress(user, worldNum, worldObj);
+
+      let att = null;
+      let fileName = null;
+
+      if (battleCard) {
+        att = buildBattleCardAttachment(battleCard);
+        fileName = att ? 'battle_card.png' : null;
+      } else {
+        att = getImage(worldObj.image);
+        fileName = att?.attachment?.name || null;
+      }
+
+      const embed = buildEmbed(
+        worldNum,
+        worldObj,
+        st,
+        userDp,
+        fileName,
+        focusText,
+        battleCard
+      );
+
+      return {
+        embeds: [embed],
+        components: [
+          buildNpcSelectRow(worldObj, st, userDp),
+          buildBossSelectRow(worldObj, st, userDp),
+          buildActionRow(worldNum, Boolean(selectedTarget)),
+        ],
+        files: att ? [att] : [],
+      };
+    };
+
+    const msg = await message.channel.send(render());
+    const collector = msg.createMessageComponentCollector({
+      filter: (i) => i.user.id === userId,
+      time: 120000,
+    });
+
+    collector.on('collect', async (i) => {
+      user = getUser(userId);
+      const userDp = getUserRawDp(user);
+      const worldObj = WORLD_DATA[worldNum] || WORLD_DATA[1];
+      const st = getProgress(user, worldNum, worldObj);
+
+      if (i.customId === 'j_pick_npc') {
+        const idx = Number(String(i.values?.[0] || '').replace('npc_', ''));
+        if (idx > st.nextNpc) {
+          selectedTarget = null;
+          focusText = '';
+          battleCard = null;
+          await i.update(render());
+          await i.followUp({
+            content: `Locked! Defeat ${worldObj.npcs[st.nextNpc]} first.`,
+            ephemeral: true,
+          });
+          return;
+        }
+        battleCard = null;
+        selectedTarget = { kind: 'npc', idx, label: worldObj.npcs[idx] };
+        const roster = makeRoster(worldNum, idx, false);
+        const lines = roster
+          .map(
+            (d, n) =>
+              `${n + 1}. ${d.name} Lv.${d.level} | HP ${d.hp} | ATK ${d.atk} | DEF ${d.def} | SPD ${d.spd}`
+          )
+          .join('\n');
+        focusText = `**Selected NPC:** ${worldObj.npcs[idx]} (Higher SPD attacks first)\n${lines}`;
+        await i.update(render());
+        return;
+      }
+
+      if (i.customId === 'j_pick_boss') {
+        const val = String(i.values?.[0] || '');
+        if (!st.allNpcs) {
+          selectedTarget = null;
+          await i.update(render());
+          await i.followUp({
+            content: `Locked! Defeat all ${worldObj.npcs.length} NPCs first.`,
+            ephemeral: true,
+          });
+          return;
+        }
+        if (val === 'boss_ult') {
+          if (!st.allBosses) {
+            selectedTarget = null;
+            await i.update(render());
+            await i.followUp({
+              content: 'Locked! Defeat all previous bosses first.',
+              ephemeral: true,
+            });
+            return;
+          }
+          battleCard = null;
+          selectedTarget = { kind: 'ult', idx: 0, label: worldObj.ultimateBoss };
+          const roster = makeRoster(worldNum, worldObj.bosses.length, true);
+          const lines = roster
+            .map(
+              (d, n) =>
+                `${n + 1}. ${d.name} Lv.${d.level} | HP ${d.hp} | ATK ${d.atk} | DEF ${d.def} | SPD ${d.spd}`
+            )
+            .join('\n');
+          focusText = `**Selected Ultimate Boss:** ${worldObj.ultimateBoss} (Higher SPD attacks first)\n${lines}`;
+          await i.update(render());
+          return;
+        }
+
+        const bIdx = Number(val.replace('boss_', ''));
+        if (bIdx > st.nextBoss) {
+          selectedTarget = null;
+          await i.update(render());
+          await i.followUp({
+            content: 'Locked! Defeat the previous boss first.',
+            ephemeral: true,
+          });
+          return;
+        }
+        battleCard = null;
+        selectedTarget = { kind: 'boss', idx: bIdx, label: worldObj.bosses[bIdx] };
+        const roster = makeRoster(worldNum, bIdx, true);
+        const lines = roster
+          .map(
+            (d, n) =>
+              `${n + 1}. ${d.name} Lv.${d.level} | HP ${d.hp} | ATK ${d.atk} | DEF ${d.def} | SPD ${d.spd}`
+          )
+          .join('\n');
+        focusText = `**Selected Boss:** ${worldObj.bosses[bIdx]} (Higher SPD attacks first)\n${lines}`;
+        await i.update(render());
+        return;
+      }
+
+      if (i.customId === 'j_fight') {
+        if (!selectedTarget) {
+          await i.reply({ content: 'Select an NPC or Boss first.', ephemeral: true });
+          return;
+        }
+        if (userDp < worldObj.reqDp) {
+          await i.reply({
+            content: `Need ${fmtDp(worldObj.reqDp)} for World ${worldNum} (Your DP: ${fmtDp(userDp)}).`,
+            ephemeral: true,
+          });
+          return;
+        }
+
+        const playerTeam = getPlayerTeamRoster(user);
+        if (playerTeam.length === 0) {
+          await i.reply({ content: 'You have no dragons to fight with.', ephemeral: true });
+          return;
+        }
+
+        const isBoss = selectedTarget.kind !== 'npc';
+        const enemyRoster = makeRoster(
+          worldNum,
+          selectedTarget.kind === 'ult' ? worldObj.bosses.length : selectedTarget.idx,
+          isBoss
+        );
+        const sim = simulateSpdBattle(playerTeam, enemyRoster);
+        const rewards = rollBattleRewards(worldNum, isBoss, sim.won);
+
+        updateUser(userId, (u) => {
+          const nextU = u && typeof u === 'object' ? u : {};
+          nextU.coins = Number(nextU.coins || 0) + rewards.coins;
+
+          if (rewards.foodDrop) {
+            nextU.items = nextU.items && typeof nextU.items === 'object' ? nextU.items : {};
+            const fKey = rewards.foodDrop.key;
+            nextU.items[fKey] = Number(nextU.items[fKey] || 0) + rewards.foodDrop.qty;
+          }
+
+          nextU.journey = nextU.journey && typeof nextU.journey === 'object' ? nextU.journey : {};
+          const key = String(worldNum);
+          const curW =
+            nextU.journey[key] && typeof nextU.journey[key] === 'object'
+              ? { ...nextU.journey[key] }
+              : { defeatedNpcs: [], defeatedBosses: [], ultimateDefeated: false };
+
+          if (sim.won) {
+            if (selectedTarget.kind === 'npc') {
+              const set = new Set(Array.isArray(curW.defeatedNpcs) ? curW.defeatedNpcs : []);
+              set.add(Number(selectedTarget.idx));
+              curW.defeatedNpcs = Array.from(set).sort((a, b) => a - b);
+            } else if (selectedTarget.kind === 'boss') {
+              const set = new Set(Array.isArray(curW.defeatedBosses) ? curW.defeatedBosses : []);
+              set.add(Number(selectedTarget.idx));
+              curW.defeatedBosses = Array.from(set).sort((a, b) => a - b);
+            } else if (selectedTarget.kind === 'ult') {
+              curW.ultimateDefeated = true;
+            }
+          }
+
+          nextU.journey[key] = curW;
+          return nextU;
+        });
+
+        grantPlayerExp(userId, rewards.xp);
+        if (rewards.points > 0) adjustUserPoints(userId, rewards.points);
+
+        battleCard = {
+          won: sim.won,
+          isBoss,
+          targetLabel: selectedTarget.label,
+          rows: sim.rows,
+          coins: rewards.coins,
+          xp: rewards.xp,
+          foodDrop: rewards.foodDrop,
+          points: rewards.points,
+        };
+        selectedTarget = null;
+        focusText = '';
+        await i.update(render());
+        return;
+      }
+
+      if (i.customId === 'j_retreat') {
+        selectedTarget = null;
+        focusText = '';
+        battleCard = null;
+        await i.update(render());
+        return;
+      }
+
+      if (i.customId === 'j_prev') {
+        worldNum = Math.max(1, worldNum - 1);
+        selectedTarget = null;
+        focusText = '';
+        battleCard = null;
+        await i.update(render());
+        return;
+      }
+
+      if (i.customId === 'j_next') {
+        worldNum = Math.min(10, worldNum + 1);
+        selectedTarget = null;
+        focusText = '';
+        battleCard = null;
+        await i.update(render());
+      }
+    });
+
+    collector.on('end', () => {
+      msg.edit({ components: [] }).catch(() => {});
+    });
+  },
 };
