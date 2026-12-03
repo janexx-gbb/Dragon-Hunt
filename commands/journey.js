@@ -774,7 +774,7 @@ function buildActionRow(worldNum, canFight) {
 
 module.exports = {
   name: 'journey',
-  aliases: ['realm', 'adventure', 'worlds'],
+  aliases: ['j', 'realm', 'adventure', 'worlds'],
   description: 'Explore Worlds 1-10 with DP requirements, NPC/Boss select menus, and SPD battles',
   async execute(message, args) {
     const userId = message.author.id;
@@ -784,6 +784,13 @@ module.exports = {
       Number.isInteger(argNum) && argNum >= 1 && argNum <= 10
         ? argNum
         : Math.min(10, Math.max(1, Number(user?.world || 1)));
+
+    if (Number(user?.world || 1) !== worldNum) {
+      updateUser(userId, (u) => {
+        u.world = worldNum;
+        return u;
+      });
+    }
 
     let focusText = '';
     let selectedTarget = null;
@@ -995,6 +1002,7 @@ module.exports = {
 
         updateUser(userId, (u) => {
           const nextU = u && typeof u === 'object' ? u : {};
+          nextU.world = worldNum;
           nextU.coins = Number(nextU.coins || 0) + rewards.coins;
 
           if (rewards.foodDrop) {
@@ -1057,6 +1065,10 @@ module.exports = {
 
       if (i.customId === 'j_prev') {
         worldNum = Math.max(1, worldNum - 1);
+        updateUser(userId, (u) => {
+          u.world = worldNum;
+          return u;
+        });
         selectedTarget = null;
         focusText = '';
         battleCard = null;
@@ -1066,6 +1078,10 @@ module.exports = {
 
       if (i.customId === 'j_next') {
         worldNum = Math.min(10, worldNum + 1);
+        updateUser(userId, (u) => {
+          u.world = worldNum;
+          return u;
+        });
         selectedTarget = null;
         focusText = '';
         battleCard = null;
