@@ -96,6 +96,10 @@ const RARITIES = {
 const SHINY_ICON = '✨';
 const LUNAR_ICON = '<a:Lunaricon:1577478678466535484>';
 const BETA_ICON = '<a:Beta:1577345546702815293>';
+const ANIME_TAG_ICON = '<a:Animetag:1578017432629682237>';
+
+// Anime limited dragons expire after December 30, 2026 (23:59:59 local/server time)
+const ANIME_EVENT_END_MS = new Date(2026, 11, 30, 23, 59, 59, 999).getTime();
 
 // Custom TPS roll brackets (10% - 100%)
 const NERFED_TPS_BRACKETS = [
@@ -337,6 +341,68 @@ const DRAGONS = [
     eventOnly: true,
   },
 
+  // Limited Anime Dragons (Rarity: EVENT, Anime Tag, obtainable until Dec 30)
+  {
+    id: 'the_great_storm_veldora',
+    name: 'The Great Storm Veldora',
+    icon: '<a:Veldoraa:1578002483978969098>',
+    rarity: 'EVENT',
+    spawnChance: 7,
+    shinyChancePct: 0.5,
+    lunarChancePct: 15,
+    animeEvent: true,
+    animeTag: true,
+    limitedUntilMs: ANIME_EVENT_END_MS,
+  },
+  {
+    id: 'seventh_balls_of_shenron',
+    name: '7th Balls Of Shenron',
+    icon: '<a:Shenron:1578014983625777335>',
+    rarity: 'EVENT',
+    spawnChance: 1,
+    shinyChancePct: 0.35,
+    lunarChancePct: 8,
+    animeEvent: true,
+    animeTag: true,
+    limitedUntilMs: ANIME_EVENT_END_MS,
+  },
+  {
+    id: 'kaido_the_strongest_beast',
+    name: 'Kaido The Strongest Beast',
+    icon: '<a:Kaidoo:1578018893476134943>',
+    rarity: 'EVENT',
+    spawnChance: 0.86,
+    shinyChancePct: 0.25,
+    lunarChancePct: 5,
+    animeEvent: true,
+    animeTag: true,
+    limitedUntilMs: ANIME_EVENT_END_MS,
+  },
+  {
+    id: 'void_king_ghidorah',
+    name: 'Void King Ghidorah',
+    icon: '<a:Ghidorah:1578002553923444736>',
+    rarity: 'EVENT',
+    spawnChance: 0.75,
+    shinyChancePct: 0.18,
+    lunarChancePct: 1,
+    animeEvent: true,
+    animeTag: true,
+    limitedUntilMs: ANIME_EVENT_END_MS,
+  },
+  {
+    id: 'aetherion_celestial_devourer',
+    name: 'Aetherion Celestial Devourer',
+    icon: '<a:Aetherion:1578014135315075082>',
+    rarity: 'EVENT',
+    spawnChance: 0.65,
+    shinyChancePct: 0.15,
+    lunarChancePct: 0.75,
+    animeEvent: true,
+    animeTag: true,
+    limitedUntilMs: ANIME_EVENT_END_MS,
+  },
+
   // Beta Tester Exclusive Dragon (Only via Beta Tester / Owner givedragon)
   {
     id: 'beta_dragon',
@@ -350,16 +416,38 @@ const DRAGONS = [
   },
 ];
 
-function getSpawnPool(includeEvent = false) {
+function isAnimeEventActive(nowMs = Date.now()) {
+  return Number(nowMs) <= ANIME_EVENT_END_MS;
+}
+
+function getDragonTemplateByIdOrName(query) {
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return null;
+  return (
+    DRAGONS.find(
+      (d) =>
+        String(d.id).toLowerCase() === q ||
+        String(d.name).toLowerCase() === q ||
+        String(d.name).toLowerCase().includes(q)
+    ) || null
+  );
+}
+
+function getSpawnPool(includeEvent = false, nowMs = Date.now()) {
+  const animeActive = isAnimeEventActive(nowMs);
   return DRAGONS.filter((d) => {
     if (d.betaOnly) return false;
+    if (d.animeEvent) {
+      const limitMs = Number(d.limitedUntilMs ?? ANIME_EVENT_END_MS);
+      return animeActive && Number(nowMs) <= limitMs && Number(d.spawnChance || 0) > 0;
+    }
     if (d.eventOnly && !includeEvent) return false;
     return Number(d.spawnChance || 0) > 0;
   });
 }
 
-function rollDragonEncounter(includeEvent = false) {
-  const pool = getSpawnPool(includeEvent);
+function rollDragonEncounter(includeEvent = false, nowMs = Date.now()) {
+  const pool = getSpawnPool(includeEvent, nowMs);
   const totalWeight = pool.reduce((sum, d) => sum + Number(d.spawnChance || 0), 0);
   let roll = Math.random() * totalWeight;
 
@@ -375,17 +463,24 @@ function rollDragonEncounter(includeEvent = false) {
   return { ...fallback, rarityData: RARITIES[fallback.rarity] };
 }
 
-function rollShinyChance(rarityKey, braceletBoostPct = 0) {
+function rollShinyChance(rarityKey, braceletBoostPct = 0, customShinyChancePct = null) {
   const rObj = RARITIES[String(rarityKey || 'COMMON').toUpperCase()] || RARITIES.COMMON;
-  const basePct = Number(rObj.baseShinyChancePct ?? 0.21);
+  const basePct =
+    customShinyChancePct !== null && customShinyChancePct !== undefined
+      ? Number(customShinyChancePct)
+      : Number(rObj.baseShinyChancePct ?? 0.21);
   const boostMult = 1 + Math.max(0, Number(braceletBoostPct || 0)) / 100;
   const finalPct = Math.min(100, basePct * boostMult);
   return Math.random() * 100 < finalPct;
 }
 
-function rollLunarMutation(hasLunarBracelet = false) {
+function rollLunarMutation(hasLunarBracelet = false, customLunarChancePct = null) {
   if (!hasLunarBracelet) return false;
-  return Math.random() * 100 < 20; // 20% Lunar Mutation chance with Lunar Bracelet
+  const chancePct =
+    customLunarChancePct !== null && customLunarChancePct !== undefined
+      ? Number(customLunarChancePct)
+      : 20; // Default 20% Lunar Mutation chance with Lunar Bracelet
+  return Math.random() * 100 < Math.max(0, Math.min(100, chancePct));
 }
 
 function rollNerfedTpsPercentage(luckMultiplier = 1) {
@@ -420,7 +515,7 @@ function rollDragonStats(rarityKey, luckMultiplier = 1, forceMax = false, maxSta
 
   const tpsPct = shouldForceMax ? 100 : rollNerfedTpsPercentage(luckMultiplier);
   const tpsRatio = Math.max(0.1, Math.min(1, tpsPct / 100));
-  const lunarMult = isLunar ? 1.15 : 1; // +15% all base stats based on rarity
+  const lunarMult = isLunar ? 1.15 : 1; // +15% all base stats based on rarity (stacks with shiny)
 
   function rollStat({ min, max }) {
     if (shouldForceMax) {
@@ -430,7 +525,6 @@ function rollDragonStats(rarityKey, luckMultiplier = 1, forceMax = false, maxSta
     const hi = Number(max ?? lo);
     if (hi <= lo) return Math.max(1, Math.round(lo * lunarMult));
 
-    // Map TPS (10% - 100%) into stat range with slight per-stat jitter around the rolled TPS
     const jitter = 1 + (Math.random() - 0.5) * 0.06;
     const effectiveRatio = Math.max(0.1, Math.min(1, tpsRatio * jitter));
     const rawVal = lo + (hi - lo) * effectiveRatio;
@@ -487,19 +581,40 @@ function getXpRequiredForLevel(level) {
 
 function formatDragonDisplayName(dragon) {
   if (!dragon || typeof dragon !== 'object') return 'Unknown Dragon';
+
+  const tpl =
+    DRAGONS.find(
+      (d) =>
+        String(d.id).toLowerCase() === String(dragon.speciesId || dragon.id || '').toLowerCase() ||
+        String(d.name).toLowerCase() === String(dragon.name || '').toLowerCase()
+    ) || null;
+
+  const isShiny = Boolean(dragon.shiny);
+  const isLunar = Boolean(dragon.lunar);
+  const isAnime = Boolean(dragon.animeTag || dragon.animeEvent || tpl?.animeTag || tpl?.animeEvent);
+  const isBeta = Boolean(
+    dragon.betaBadge ||
+      dragon.speciesId === 'beta_dragon' ||
+      dragon.id === 'beta_dragon' ||
+      tpl?.betaOnly
+  );
+
   const parts = [dragon.name];
-  if (dragon.betaBadge || dragon.speciesId === 'beta_dragon') {
-    parts.push('(BETA)');
-  }
-  if (dragon.shiny) {
+
+  // Shiny icon is always first beside the dragon's name
+  if (isShiny) {
     parts.push(SHINY_ICON);
   }
-  if (dragon.lunar) {
-    parts.push(LUNAR_ICON);
+  if (isAnime) {
+    parts.push(ANIME_TAG_ICON);
   }
-  if (dragon.betaBadge || dragon.speciesId === 'beta_dragon') {
+  if (isBeta) {
     parts.push(BETA_ICON);
   }
+  if (isLunar) {
+    parts.push(LUNAR_ICON);
+  }
+
   return parts.join(' ');
 }
 
@@ -507,9 +622,13 @@ module.exports = {
   RARITIES,
   DRAGONS,
   NERFED_TPS_BRACKETS,
+  ANIME_EVENT_END_MS,
   SHINY_ICON,
   LUNAR_ICON,
   BETA_ICON,
+  ANIME_TAG_ICON,
+  isAnimeEventActive,
+  getDragonTemplateByIdOrName,
   getSpawnPool,
   rollDragonEncounter,
   rollShinyChance,
