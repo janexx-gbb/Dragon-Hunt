@@ -11,12 +11,57 @@ const {
 } = require('discord.js');
 const {
   getUser,
+  updateUser,
   computeTotalDragonPowerRaw,
   formatDragonPower,
+  grantPlayerExp,
+  adjustUserPoints,
 } = require('../utils/database');
 const { DRAGONS, RARITIES, getScaledStats } = require('../data/dragons');
 
 const MAX_DRAGON_LEVEL = 50;
+
+const FOOD_ITEMS = {
+  rainbow_apple: {
+    key: 'rainbow_apple',
+    name: 'Rainbow Apple',
+    emoji: '<a:RainbowApple:1576864621615255562>',
+    baseChance: 0.003,
+    bossBonus: 0.005,
+    maxQty: 1,
+  },
+  golden_apple: {
+    key: 'golden_apple',
+    name: 'Golden Apple',
+    emoji: '<:GoldenApple:1576864584118308864>',
+    baseChance: 0.012,
+    bossBonus: 0.013,
+    maxQty: 1,
+  },
+  apple: {
+    key: 'apple',
+    name: 'Apple',
+    emoji: '<:Apple:1576864556146368522>',
+    baseChance: 0.04,
+    bossBonus: 0.025,
+    maxQty: 2,
+  },
+  bread: {
+    key: 'bread',
+    name: 'Bread',
+    emoji: '<:Bread:1576864532180238397>',
+    baseChance: 0.075,
+    bossBonus: 0.025,
+    maxQty: 2,
+  },
+};
+
+let CanvasLib = null;
+try {
+  CanvasLib = require('canvas');
+} catch (_) {
+  CanvasLib = null;
+}
 
 const WORLD_DATA = {
   1: {
@@ -179,6 +224,65 @@ const WORLD_DATA = {
   },
 };
 
+function rollFoodDrop(isBoss, won) {
+  if (!won) return null;
+
+  const mult = isBoss ? 1 : 0;
+  const rainbowChance = FOOD_ITEMS.rainbow_apple.baseChance + FOOD_ITEMS.rainbow_apple.bossBonus * mult;
+  const goldenChance = FOOD_ITEMS.golden_apple.baseChance + FOOD_ITEMS.golden_apple.bossBonus * mult;
+  const appleChance = FOOD_ITEMS.apple.baseChance + FOOD_ITEMS.apple.bossBonus * mult;
+  const breadChance = FOOD_ITEMS.bread.baseChance + FOOD_ITEMS.bread.bossBonus * mult;
+
+  const roll = Math.random();
+  let picked = null;
+
+  if (roll < rainbowChance) {
+    picked = FOOD_ITEMS.rainbow_apple;
+  } else if (roll < rainbowChance + goldenChance) {
+    picked = FOOD_ITEMS.golden_apple;
+  } else if (roll < rainbowChance + goldenChance + appleChance) {
+    picked = FOOD_ITEMS.apple;
+  } else if (roll < rainbowChance + goldenChance + appleChance + breadChance) {
+    picked = FOOD_ITEMS.bread;
+  }
+
+  if (!picked) return null;
+  const qty = 1 + Math.floor(Math.random() * picked.maxQty);
+  return {
+    key: picked.key,
+    name: picked.name,
+    emoji: picked.emoji,
+    qty,
+  };
+}
+
+function rollBattleRewards(worldNum, isBoss, won) {
+  const worldMult = 1 + (worldNum - 1) * 0.25 + (isBoss ? 0.35 : 0);
+
+  if (!won) {
+    const coins = Math.max(
+      1,
+      Math.round((5 + Math.floor(Math.random() * 20)) * (1 + (worldNum - 1) * 0.1))
+    );
+    const xp = Math.max(
+      25,
+      Math.round((40 + Math.floor(Math.random() * 60)) * (1 + (worldNum - 1) * 0.1))
+    );
+    return { coins, xp, points: 0, foodDrop: null };
+  }
+
+  const baseCoins = 1 + Math.floor(Math.random() * 100);
+  const coins = Math.max(1, Math.round(baseCoins * worldMult));
+
+  const baseXp = 200 + Math.floor(Math.random() * 301);
+  const xp = Math.max(200, Math.round(baseXp * worldMult));
+
+  const points = isBoss ? 25 + worldNum * 2 : 10 + worldNum;
+  const foodDrop = rollFoodDrop(isBoss, won);
+
+  return { coins, xp, points, foodDrop };
+}
+
 function getUserRawDp(user) {
   const fromUser = Number(user?.totalDragonPower);
   if (Number.isFinite(fromUser) && fromUser > 0) return fromUser;
@@ -224,10 +328,14 @@ function makeRoster(worldNum, stageIdx, isBoss) {
     };
 
     const spdRoll = randSeed(s + 6);
-    const spdFactor = spdRoll < 0.35 ? 0.25 + randSeed(s + 7) * 0.3 : 0.65 + randSeed(s + 7) * 0.5;
+    const spdFactor =
+      spdRoll < 0.35 ? 0.25 + randSeed(s + 7) * 0.3 : 0.65 + randSeed(s + 7) * 0.5;
     const baseSpd = Math.max(
       1,
-      Math.round((rStats.spd.min + (rStats.spd.max - rStats.spd.min) * spdFactor) * (1 + (worldNum - 1) * 0.1))
+      Math.round(
+        (rStats.spd.min + (rStats.spd.max - rStats.spd.min) * spdFactor) *
+          (1 + (worldNum - 1) * 0.1)
+      )
     );
 
     const scaled = getScaledStats({
@@ -252,6 +360,180 @@ function makeRoster(worldNum, stageIdx, isBoss) {
   }
 
   return out.sort((a, b) => b.spd - a.spd);
+}
+
+function getPlayerTeamRoster(user) {
+  const dragons = Array.isArray(user?.dragons) ? user.dragons : [];
+  const teamIds = Array.isArray(user?.team) ? user.team : [];
+  let chosen =
+    teamIds.length > 0
+      ? dragons.filter((d) => teamIds.some((id) => Number(id) === Number(d.id)))
+      : dragons.slice(0, 3);
+
+  if (chosen.length === 0 && dragons.length > 0) {
+    chosen = dragons.slice(0, 3);
+  }
+
+  return chosen.slice(0, 3).map((d) => {
+    const sc = getScaledStats(d);
+    return {
+      id: d.id,
+      name: d.name,
+      level: Number(d.level || 1),
+      hp: Math.max(20, sc.hp),
+      atk: Math.max(10, sc.atk),
+      def: Math.max(5, sc.def),
+      spd: Math.max(5, sc.spd),
+    };
+  });
+}
+
+function simulateSpdBattle(playerTeam, enemyRoster) {
+  const pUnits = playerTeam.map((u) => ({ ...u, side: 'player', curHp: u.hp }));
+  const eUnits = enemyRoster.map((u) => ({ ...u, side: 'enemy', curHp: u.hp }));
+  const allUnits = [...pUnits, ...eUnits].sort((a, b) => b.spd - a.spd);
+  const rows = [];
+
+  for (let round = 1; round <= 12; round += 1) {
+    const aliveP = pUnits.filter((u) => u.curHp > 0);
+    const aliveE = eUnits.filter((u) => u.curHp > 0);
+    if (aliveP.length === 0 || aliveE.length === 0) break;
+
+    for (const actor of allUnits) {
+      if (actor.curHp <= 0) continue;
+      const targets =
+        actor.side === 'player'
+          ? eUnits.filter((u) => u.curHp > 0)
+          : pUnits.filter((u) => u.curHp > 0);
+      if (targets.length === 0) break;
+
+      const target = targets[0];
+      const dmg = Math.max(10, Math.round(actor.atk * (100 / (100 + target.def * 0.6))));
+      target.curHp = Math.max(0, target.curHp - dmg);
+
+      if (actor.side === 'player' && rows.length < 3) {
+        rows.push({ round: `Round ${round}`, actor: actor.name, dmg });
+      }
+    }
+  }
+
+  const pAlive = pUnits.some((u) => u.curHp > 0);
+  const eAllDead = eUnits.every((u) => u.curHp <= 0);
+  const pHpRatio =
+    pUnits.reduce((s, u) => s + u.curHp, 0) / Math.max(1, pUnits.reduce((s, u) => s + u.hp, 0));
+  const eHpRatio =
+    eUnits.reduce((s, u) => s + u.curHp, 0) / Math.max(1, eUnits.reduce((s, u) => s + u.hp, 0));
+
+  const won = pAlive && (eAllDead || pHpRatio >= eHpRatio);
+  return { won, rows };
+}
+
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+function buildBattleCardAttachment(card) {
+  if (!CanvasLib || !card) return null;
+
+  const width = 760;
+  const height = 840;
+  const canvas = CanvasLib.createCanvas(width, height);
+  const ctx = canvas.getContext('2d');
+
+  ctx.fillStyle = '#090b0f';
+  ctx.fillRect(0, 0, width, height);
+
+  ctx.font = 'bold 46px Sans';
+  ctx.fillStyle = card.won ? '#2ecc71' : '#e74c3c';
+  ctx.fillText(card.won ? 'VICTORY' : 'DEFEAT', 52, 82);
+
+  const badgeText = card.isBoss ? 'BOSS BATTLE' : 'NPC BATTLE';
+  ctx.font = 'bold 20px Sans';
+  const badgeW = ctx.measureText(badgeText).width + 36;
+  const badgeX = width - 52 - badgeW;
+  roundRect(ctx, badgeX, 46, badgeW, 42, 21);
+  ctx.fillStyle = card.won ? '#0f291e' : '#2b1215';
+  ctx.fill();
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = card.won ? '#2ecc71' : '#e74c3c';
+  ctx.stroke();
+  ctx.fillStyle = card.won ? '#2ecc71' : '#ff6b6b';
+  ctx.fillText(badgeText, badgeX + 18, 74);
+
+  ctx.font = 'bold 30px Sans';
+  ctx.fillStyle = '#f3f4f6';
+  ctx.fillText('Battle Performance', 52, 160);
+
+  const rows =
+    card.rows.length > 0
+      ? card.rows
+      : [{ round: 'Round 1', actor: 'Dragon', dmg: 0 }];
+
+  rows.forEach((r, idx) => {
+    const y = 225 + idx * 62;
+    ctx.font = '26px Sans';
+    ctx.fillStyle = '#9ca3af';
+    ctx.fillText(r.round, 52, y);
+
+    ctx.font = 'bold 28px Sans';
+    ctx.fillStyle = '#f9fafb';
+    ctx.fillText(r.actor, 275, y);
+
+    const dmgStr = `${r.dmg} DMG`;
+    ctx.font = 'bold 28px Sans';
+    ctx.fillStyle = card.won ? '#2ecc71' : '#f87171';
+    const dmgW = ctx.measureText(dmgStr).width;
+    ctx.fillText(dmgStr, width - 52 - dmgW, y);
+  });
+
+  ctx.strokeStyle = '#1f242d';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(52, 435);
+  ctx.lineTo(width - 52, 435);
+  ctx.stroke();
+
+  ctx.font = 'bold 30px Sans';
+  ctx.fillStyle = '#f3f4f6';
+  ctx.fillText('Battle Rewards', 52, 492);
+
+  const foodVal = card.foodDrop ? `+${card.foodDrop.qty}` : '0';
+  const foodSub = card.foodDrop ? card.foodDrop.name : 'No Food Drop';
+
+  const cards = [
+    { val: `+${card.coins}`, label: 'Dragon Coins', color: '#f59e0b', x: 52, y: 525 },
+    { val: `+${card.xp}`, label: 'Dragon EXP', color: '#a855f7', x: 396, y: 525 },
+    { val: foodVal, label: foodSub, color: '#22c55e', x: 52, y: 672 },
+    { val: `+${card.points}`, label: 'Rank Points', color: '#fbbf24', x: 396, y: 672 },
+  ];
+
+  const boxW = 312;
+  const boxH = 124;
+
+  for (const b of cards) {
+    roundRect(ctx, b.x, b.y, boxW, boxH, 16);
+    ctx.fillStyle = '#141820';
+    ctx.fill();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = '#232936';
+    ctx.stroke();
+
+    ctx.font = 'bold 38px Sans';
+    ctx.fillStyle = b.color;
+    ctx.fillText(b.val, b.x + 24, b.y + 58);
+
+    ctx.font = '21px Sans';
+    ctx.fillStyle = '#9ca3af';
+    ctx.fillText(b.label, b.x + 24, b.y + 98);
+  }
+
+  return new AttachmentBuilder(canvas.toBuffer('image/png'), { name: 'battle_card.png' });
 }
 
 function getImage(fileName) {
@@ -294,13 +576,48 @@ function getProgress(user, worldNum, worldObj) {
   const allBosses = defBosses.size >= worldObj.bosses.length;
   const ultDone = Boolean(st.ultimateDefeated);
   const total = worldObj.npcs.length + worldObj.bosses.length + (worldObj.ultimateBoss ? 1 : 0);
-  const done = defNpcs.size + defBosses.size + (worldObj.ultimateBoss && ultDone ? 1 : 0);
+  const done =
+    defNpcs.size + defBosses.size + (worldObj.ultimateBoss && ultDone ? 1 : 0);
   const pct = total > 0 ? Math.round((done / total) * 100) : 0;
 
   return { defNpcs, nextNpc, allNpcs, defBosses, nextBoss, allBosses, ultDone, pct };
 }
 
-function buildEmbed(worldNum, worldObj, st, userDp, fileName, focusText = '') {
+function buildEmbed(
+  worldNum,
+  worldObj,
+  st,
+  userDp,
+  fileName,
+  focusText = '',
+  battleCard = null
+) {
+  if (battleCard) {
+    const cardEmbed = new EmbedBuilder()
+      .setColor(battleCard.won ? 0x2ecc71 : 0xe74c3c)
+      .setFooter({ text: `World ${worldNum} ${worldObj.name} • Progress: ${st.pct}%` });
+
+    if (fileName) {
+      cardEmbed.setImage(`attachment://${fileName}`);
+    } else {
+      const perfLines = battleCard.rows
+        .map((r) => `${r.round} | ${r.actor} | ${r.dmg} DMG`)
+        .join('\n');
+      const foodText = battleCard.foodDrop
+        ? `${battleCard.foodDrop.emoji} +${battleCard.foodDrop.qty} ${battleCard.foodDrop.name}`
+        : 'None';
+      cardEmbed
+        .setTitle(`${battleCard.won ? 'VICTORY' : 'DEFEAT'} — ${battleCard.targetLabel}`)
+        .setDescription(
+          `**Battle Performance**\n${perfLines}\n\n` +
+            `**Battle Rewards**\n` +
+            `+${battleCard.coins} Dragon Coins | +${battleCard.xp} Dragon EXP | ` +
+            `${foodText} | +${battleCard.points} Rank Points`
+        );
+    }
+    return cardEmbed;
+  }
+
   const ready = userDp >= worldObj.reqDp;
   const npcNext =
     st.nextNpc < worldObj.npcs.length
@@ -320,9 +637,21 @@ function buildEmbed(worldNum, worldObj, st, userDp, fileName, focusText = '') {
         (focusText ? `\n\n${focusText}` : '')
     )
     .addFields(
-      { name: 'Select NPC', value: `Next: ${npcNext}\nDefeat NPCs in order to unlock the next.`, inline: false },
-      { name: 'Select Boss', value: `Next: ${bossNext}\nDefeat all NPCs and previous bosses first.`, inline: false },
-      { name: 'World Progression', value: `${st.pct}%`, inline: false }
+      {
+        name: 'Select NPC',
+        value: `Next: ${npcNext}\nDefeat NPCs in order to unlock the next.`,
+        inline: false,
+      },
+      {
+        name: 'Select Boss',
+        value: `Next: ${bossNext}\nDefeat all NPCs and previous bosses first.`,
+        inline: false,
+      },
+      {
+        name: 'World Progression',
+        value: `${st.pct}%`,
+        inline: false,
+      }
     )
     .setFooter({ text: `World ${worldNum}/10 • Higher SPD attacks first` });
 
@@ -385,40 +714,80 @@ function buildBossSelectRow(worldObj, st, userDp) {
   return new ActionRowBuilder().addComponents(menu);
 }
 
-function buildWorldNavRow(worldNum) {
+function buildActionRow(worldNum, hasSelection) {
   return new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId('j_prev').setLabel('Prev World').setStyle(ButtonStyle.Secondary).setDisabled(worldNum <= 1),
-    new ButtonBuilder().setCustomId('j_next').setLabel('Next World').setStyle(ButtonStyle.Secondary).setDisabled(worldNum >= 10)
+    new ButtonBuilder()
+      .setCustomId('j_fight')
+      .setLabel('Fight')
+      .setStyle(ButtonStyle.Danger)
+      .setDisabled(!hasSelection),
+    new ButtonBuilder()
+      .setCustomId('j_retreat')
+      .setLabel('Retreat')
+      .setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId('j_prev')
+      .setLabel('Prev World')
+      .setStyle(ButtonStyle.Secondary)
+      .setDisabled(worldNum <= 1),
+    new ButtonBuilder()
+      .setCustomId('j_next')
+      .setLabel('Next World')
+      .setStyle(ButtonStyle.Secondary)
+      .setDisabled(worldNum >= 10)
   );
 }
 
 module.exports = {
   name: 'journey',
   aliases: ['realm', 'adventure', 'worlds'],
-  description: 'Explore Worlds 1-10 with DP requirements, NPC/Boss select menus, and SPD-ordered dragons',
+  description: 'Explore Worlds 1-10 with DP requirements, NPC/Boss select menus, and SPD battles',
   async execute(message, args) {
-    const user = getUser(message.author.id);
-    const userDp = getUserRawDp(user);
+    const userId = message.author.id;
+    let user = getUser(userId);
     const argNum = Number(args?.[0]);
     let worldNum =
       Number.isInteger(argNum) && argNum >= 1 && argNum <= 10
         ? argNum
         : Math.min(10, Math.max(1, Number(user?.world || 1)));
+
     let focusText = '';
+    let selectedTarget = null;
+    let battleCard = null;
 
     const render = () => {
+      user = getUser(userId);
+      const userDp = getUserRawDp(user);
       const worldObj = WORLD_DATA[worldNum] || WORLD_DATA[1];
       const st = getProgress(user, worldNum, worldObj);
-      const att = getImage(worldObj.image);
-      const fileName = att?.attachment?.name || null;
-      const embed = buildEmbed(worldNum, worldObj, st, userDp, fileName, focusText);
+
+      let att = null;
+      let fileName = null;
+
+      if (battleCard) {
+        att = buildBattleCardAttachment(battleCard);
+        fileName = att ? 'battle_card.png' : null;
+      } else {
+        att = getImage(worldObj.image);
+        fileName = att?.attachment?.name || null;
+      }
+
+      const embed = buildEmbed(
+        worldNum,
+        worldObj,
+        st,
+        userDp,
+        fileName,
+        focusText,
+        battleCard
+      );
 
       return {
         embeds: [embed],
         components: [
           buildNpcSelectRow(worldObj, st, userDp),
           buildBossSelectRow(worldObj, st, userDp),
-          buildWorldNavRow(worldNum),
+          buildActionRow(worldNum, Boolean(selectedTarget)),
         ],
         files: att ? [att] : [],
       };
@@ -426,23 +795,37 @@ module.exports = {
 
     const msg = await message.channel.send(render());
     const collector = msg.createMessageComponentCollector({
-      filter: (i) => i.user.id === message.author.id,
+      filter: (i) => i.user.id === userId,
       time: 120000,
     });
 
     collector.on('collect', async (i) => {
+      user = getUser(userId);
+      const userDp = getUserRawDp(user);
       const worldObj = WORLD_DATA[worldNum] || WORLD_DATA[1];
       const st = getProgress(user, worldNum, worldObj);
 
       if (i.customId === 'j_pick_npc') {
         const idx = Number(String(i.values?.[0] || '').replace('npc_', ''));
         if (idx > st.nextNpc) {
-          await i.reply({ content: `Locked! Defeat ${worldObj.npcs[st.nextNpc]} first.`, ephemeral: true });
+          selectedTarget = null;
+          focusText = '';
+          battleCard = null;
+          await i.update(render());
+          await i.followUp({
+            content: `Locked! Defeat ${worldObj.npcs[st.nextNpc]} first.`,
+            ephemeral: true,
+          });
           return;
         }
+        battleCard = null;
+        selectedTarget = { kind: 'npc', idx, label: worldObj.npcs[idx] };
         const roster = makeRoster(worldNum, idx, false);
         const lines = roster
-          .map((d, n) => `${n + 1}. ${d.name} Lv.${d.level} | HP ${d.hp} | ATK ${d.atk} | DEF ${d.def} | SPD ${d.spd}`)
+          .map(
+            (d, n) =>
+              `${n + 1}. ${d.name} Lv.${d.level} | HP ${d.hp} | ATK ${d.atk} | DEF ${d.def} | SPD ${d.spd}`
+          )
           .join('\n');
         focusText = `**Selected NPC:** ${worldObj.npcs[idx]} (Higher SPD attacks first)\n${lines}`;
         await i.update(render());
@@ -452,17 +835,32 @@ module.exports = {
       if (i.customId === 'j_pick_boss') {
         const val = String(i.values?.[0] || '');
         if (!st.allNpcs) {
-          await i.reply({ content: `Locked! Defeat all ${worldObj.npcs.length} NPCs first.`, ephemeral: true });
+          selectedTarget = null;
+          await i.update(render());
+          await i.followUp({
+            content: `Locked! Defeat all ${worldObj.npcs.length} NPCs first.`,
+            ephemeral: true,
+          });
           return;
         }
         if (val === 'boss_ult') {
           if (!st.allBosses) {
-            await i.reply({ content: 'Locked! Defeat all previous bosses first.', ephemeral: true });
+            selectedTarget = null;
+            await i.update(render());
+            await i.followUp({
+              content: 'Locked! Defeat all previous bosses first.',
+              ephemeral: true,
+            });
             return;
           }
+          battleCard = null;
+          selectedTarget = { kind: 'ult', idx: 0, label: worldObj.ultimateBoss };
           const roster = makeRoster(worldNum, worldObj.bosses.length, true);
           const lines = roster
-            .map((d, n) => `${n + 1}. ${d.name} Lv.${d.level} | HP ${d.hp} | ATK ${d.atk} | DEF ${d.def} | SPD ${d.spd}`)
+            .map(
+              (d, n) =>
+                `${n + 1}. ${d.name} Lv.${d.level} | HP ${d.hp} | ATK ${d.atk} | DEF ${d.def} | SPD ${d.spd}`
+            )
             .join('\n');
           focusText = `**Selected Ultimate Boss:** ${worldObj.ultimateBoss} (Higher SPD attacks first)\n${lines}`;
           await i.update(render());
@@ -471,28 +869,132 @@ module.exports = {
 
         const bIdx = Number(val.replace('boss_', ''));
         if (bIdx > st.nextBoss) {
-          await i.reply({ content: 'Locked! Defeat the previous boss first.', ephemeral: true });
+          selectedTarget = null;
+          await i.update(render());
+          await i.followUp({
+            content: 'Locked! Defeat the previous boss first.',
+            ephemeral: true,
+          });
           return;
         }
+        battleCard = null;
+        selectedTarget = { kind: 'boss', idx: bIdx, label: worldObj.bosses[bIdx] };
         const roster = makeRoster(worldNum, bIdx, true);
         const lines = roster
-          .map((d, n) => `${n + 1}. ${d.name} Lv.${d.level} | HP ${d.hp} | ATK ${d.atk} | DEF ${d.def} | SPD ${d.spd}`)
+          .map(
+            (d, n) =>
+              `${n + 1}. ${d.name} Lv.${d.level} | HP ${d.hp} | ATK ${d.atk} | DEF ${d.def} | SPD ${d.spd}`
+          )
           .join('\n');
         focusText = `**Selected Boss:** ${worldObj.bosses[bIdx]} (Higher SPD attacks first)\n${lines}`;
         await i.update(render());
         return;
       }
 
+      if (i.customId === 'j_fight') {
+        if (!selectedTarget) {
+          await i.reply({ content: 'Select an NPC or Boss first.', ephemeral: true });
+          return;
+        }
+        if (userDp < worldObj.reqDp) {
+          await i.reply({
+            content: `Need ${fmtDp(worldObj.reqDp)} for World ${worldNum} (Your DP: ${fmtDp(userDp)}).`,
+            ephemeral: true,
+          });
+          return;
+        }
+
+        const playerTeam = getPlayerTeamRoster(user);
+        if (playerTeam.length === 0) {
+          await i.reply({ content: 'You have no dragons to fight with.', ephemeral: true });
+          return;
+        }
+
+        const isBoss = selectedTarget.kind !== 'npc';
+        const enemyRoster = makeRoster(
+          worldNum,
+          selectedTarget.kind === 'ult' ? worldObj.bosses.length : selectedTarget.idx,
+          isBoss
+        );
+        const sim = simulateSpdBattle(playerTeam, enemyRoster);
+        const rewards = rollBattleRewards(worldNum, isBoss, sim.won);
+
+        updateUser(userId, (u) => {
+          const nextU = u && typeof u === 'object' ? u : {};
+          nextU.coins = Number(nextU.coins || 0) + rewards.coins;
+
+          if (rewards.foodDrop) {
+            nextU.food = nextU.food && typeof nextU.food === 'object' ? nextU.food : {};
+            const fKey = rewards.foodDrop.key;
+            nextU.food[fKey] = Number(nextU.food[fKey] || 0) + rewards.foodDrop.qty;
+          }
+
+          nextU.journey = nextU.journey && typeof nextU.journey === 'object' ? nextU.journey : {};
+          const key = String(worldNum);
+          const curW =
+            nextU.journey[key] && typeof nextU.journey[key] === 'object'
+              ? { ...nextU.journey[key] }
+              : { defeatedNpcs: [], defeatedBosses: [], ultimateDefeated: false };
+
+          if (sim.won) {
+            if (selectedTarget.kind === 'npc') {
+              const set = new Set(Array.isArray(curW.defeatedNpcs) ? curW.defeatedNpcs : []);
+              set.add(Number(selectedTarget.idx));
+              curW.defeatedNpcs = Array.from(set).sort((a, b) => a - b);
+            } else if (selectedTarget.kind === 'boss') {
+              const set = new Set(Array.isArray(curW.defeatedBosses) ? curW.defeatedBosses : []);
+              set.add(Number(selectedTarget.idx));
+              curW.defeatedBosses = Array.from(set).sort((a, b) => a - b);
+            } else if (selectedTarget.kind === 'ult') {
+              curW.ultimateDefeated = true;
+            }
+          }
+
+          nextU.journey[key] = curW;
+          return nextU;
+        });
+
+        grantPlayerExp(userId, rewards.xp);
+        if (rewards.points > 0) adjustUserPoints(userId, rewards.points);
+
+        battleCard = {
+          won: sim.won,
+          isBoss,
+          targetLabel: selectedTarget.label,
+          rows: sim.rows,
+          coins: rewards.coins,
+          xp: rewards.xp,
+          foodDrop: rewards.foodDrop,
+          points: rewards.points,
+        };
+        selectedTarget = null;
+        focusText = '';
+        await i.update(render());
+        return;
+      }
+
+      if (i.customId === 'j_retreat') {
+        selectedTarget = null;
+        focusText = '';
+        battleCard = null;
+        await i.update(render());
+        return;
+      }
+
       if (i.customId === 'j_prev') {
         worldNum = Math.max(1, worldNum - 1);
+        selectedTarget = null;
         focusText = '';
+        battleCard = null;
         await i.update(render());
         return;
       }
 
       if (i.customId === 'j_next') {
         worldNum = Math.min(10, worldNum + 1);
+        selectedTarget = null;
         focusText = '';
+        battleCard = null;
         await i.update(render());
       }
     });
