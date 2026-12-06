@@ -25,6 +25,8 @@ const {
   rollDragonStats,
   getDragonTpsPercentage,
   formatDragonDisplayName,
+  readUnreleasedContent,
+  writeUnreleasedContent,
 } = require('../data/dragons');
 const {
   EVENT_DURATION_DAYS,
@@ -34,6 +36,7 @@ const {
 } = require('../utils/klauss_event');
 
 const OWNER_ID = '577718126611791872';
+const settingsFilePath = path.join(__dirname, '../data/bot_settings.json');
 
 const ADMIN_RARITY_WEIGHT = {
   GOD: 6,
@@ -60,6 +63,118 @@ const ADMIN_SORT_MODES = ['rarity', 'id', 'alpha'];
 
 function isAuthorizedAdmin(message) {
   return String(message.author.id) === OWNER_ID;
+}
+
+function getReleaseStageInfo() {
+  try {
+    if (!fs.existsSync(settingsFilePath)) {
+      return { releaseStage: 'dev', betaReleasedAt: null, mainReleasedAt: null };
+    }
+    const parsed = JSON.parse(fs.readFileSync(settingsFilePath, 'utf8')) || {};
+    const stage = ['dev', 'beta', 'main'].includes(parsed.releaseStage)
+      ? parsed.releaseStage
+      : 'dev';
+    return {
+      releaseStage: stage,
+      betaReleasedAt: parsed.betaReleasedAt || null,
+      mainReleasedAt: parsed.mainReleasedAt || null,
+    };
+  } catch {
+    return { releaseStage: 'dev', betaReleasedAt: null, mainReleasedAt: null };
+  }
+}
+
+function setReleaseStageInfo(stage) {
+  const validStage = ['dev', 'beta', 'main'].includes(stage) ? stage : 'dev';
+  let existing = {};
+  try {
+    if (fs.existsSync(settingsFilePath)) {
+      existing = JSON.parse(fs.readFileSync(settingsFilePath, 'utf8')) || {};
+    }
+  } catch {
+    existing = {};
+  }
+
+  const now = Date.now();
+  const next = {
+    ...existing,
+    releaseStage: validStage,
+    betaReleasedAt: validStage === 'beta' ? now : existing.betaReleasedAt || null,
+    mainReleasedAt: validStage === 'main' ? now : existing.mainReleasedAt || null,
+  };
+  fs.writeFileSync(settingsFilePath, JSON.stringify(next, null, 2));
+  return getReleaseStageInfo();
+}
+
+async function resolvePortalOrRawEmoji(client, rawInput) {
+  const cleaned = String(rawInput || '').trim();
+  if (!cleaned) return null;
+
+  const fullMatch = cleaned.match(/^<(a)?:([A-Za-z0-9_~]+):(\d{15,22})>$/);
+  if (fullMatch) {
+    return `<${fullMatch[1] ? 'a' : ''}:${fullMatch[2]}:${fullMatch[3]}>`;
+  }
+
+  const appId = client?.application?.id || process.env.DISCORD_CLIENT_ID;
+  let appEmojis = [];
+
+  if (appId && process.env.DISCORD_TOKEN) {
+    try {
+      const res = await fetch(
+        `https://discord.com/api/v10/applications/${appId}/emojis`,
+        {
+          headers: {
+            Authorization: `Bot ${process.env.DISCORD_TOKEN}`,
+          },
+        }
+      );
+      if (res.ok) {
+        const data = await res.json();
+        appEmojis = Array.isArray(data?.items) ? data.items : [];
+      }
+    } catch {
+      // Ignore network errors and use cache fallback
+    }
+  }
+
+  if (/^\d{15,22}$/.test(cleaned)) {
+    const foundApp = appEmojis.find((e) => String(e.id) === cleaned);
+    if (foundApp) {
+      return `<${foundApp.animated ? 'a' : ''}:${foundApp.name}:${foundApp.id}>`;
+    }
+    const foundGuild = client?.emojis?.cache?.get(cleaned);
+    if (foundGuild) {
+      return `<${foundGuild.animated ? 'a' : ''}:${foundGuild.name}:${foundGuild.id}>`;
+    }
+    return `<:dragon:${cleaned}>`;
+  }
+
+  const nameQuery = cleaned.replace(/^:|:$/g, '').toLowerCase();
+  const matchedApp = appEmojis.find(
+    (e) => String(e.name || '').toLowerCase() === nameQuery
+  );
+  if (matchedApp) {
+    return `<${matchedApp.animated ? 'a' : ''}:${matchedApp.name}:${matchedApp.id}>`;
+  }
+
+  const matchedGuild = client?.emojis?.cache?.find(
+    (e) => String(e.name || '').toLowerCase() === nameQuery
+  );
+  if (matchedGuild) {
+    return `<${matchedGuild.animated ? 'a' : ''}:${matchedGuild.name}:${matchedGuild.id}>`;
+  }
+
+  return cleaned;
+}
+
+function parseStatRange(token, fallbackMin, fallbackMax) {
+  const parts = String(token || '').split('-').map((n) => Number(n.trim()));
+  if (parts.length === 2 && Number.isFinite(parts[0]) && Number.isFinite(parts[1])) {
+    const lo = Math.max(1, Math.round(Math.min(parts[0], parts[1])));
+    const hi = Math.max(lo, Math.round(Math.max(parts[0], parts[1])));
+    return { min: lo, max: hi };
+  }
+  return { min: fallbackMin, max: fallbackMax };
 }
 
 function formatBytes(bytes) {
@@ -164,7 +279,6 @@ async function resolveTargetPlayer(message, rawToken) {
   const cleaned = String(rawToken).replace(/[<@!>]/g, '').trim();
   const lowerQuery = cleaned.toLowerCase();
 
-  // 1. 7-digit User ID (userCode)
   if (/^\d{7}$/.test(cleaned)) {
     const foundByCode = findUserByUserCode(cleaned);
     if (foundByCode) {
@@ -176,7 +290,6 @@ async function resolveTargetPlayer(message, rawToken) {
     }
   }
 
-  // 2. Discord Snowflake ID (17-20 digits)
   if (/^\d{17,20}$/.test(cleaned)) {
     return {
       discordId: cleaned,
@@ -185,7 +298,6 @@ async function resolveTargetPlayer(message, rawToken) {
     };
   }
 
-  // 3. Server Member Username or Display Name
   if (message.guild) {
     const members = await message.guild.members
       .fetch({ query: cleaned, limit: 10 })
@@ -343,29 +455,310 @@ function parseGiveDragonArgs(rawTokens) {
   };
 }
 
+async function handleDevReleaseCommands(message, rootCmd, args, client) {
+  if (!isAuthorizedAdmin(message)) {
+    return message.reply('❌ Only the bot owner can use this command.');
+  }
+
+  const cmd = String(rootCmd || '').toLowerCase();
+
+  if (cmd === 'devsmode') {
+    const action = String(args?.[0] || '').toLowerCase();
+
+    if (!action || action === 'status') {
+      const rel = getReleaseStageInfo();
+      const stageLabel =
+        rel.releaseStage === 'main'
+          ? '🟢 MAIN (Public for Everyone)'
+          : rel.releaseStage === 'beta'
+            ? '🟡 BETA (Beta Testers + Devs)'
+            : '🔴 DEV ONLY (Owner + Devs Mode)';
+
+      return message.reply(
+        `🛠️ **DEV & RELEASE CONTROL**\n` +
+          `• **Current Stage:** ${stageLabel}\n` +
+          `• \`.devsmode add @user\` / \`.devsmode remove @user\`\n` +
+          `• \`.devadddragon <id> <name> <rarity> <emojiNameOrId> [spawnChance]\`\n` +
+          `• \`.devaddrarity <KEY> <Name> <hexColor> <emojiNameOrId> <hp> <atk> <def> <spd>\`\n` +
+          `• \`.devlistunreleased\`\n` +
+          `• \`.devreleasebeta\` (\`.devrb\`) — Release to Beta Testers\n` +
+          `• \`.devreleasemain\` (\`.devrm\`) — Release to Main Public`
+      );
+    }
+
+    if (action === 'add' || action === 'remove') {
+      const target = await resolveTargetPlayer(message, args[1]);
+      if (!target) {
+        return message.reply(
+          `❌ Usage: \`.devsmode ${action} <@user|username|7-digit-id>\``
+        );
+      }
+
+      const enable = action === 'add';
+      const updated = updateUser(target.discordId, (u) => {
+        u.devsMode = enable;
+        return u;
+      });
+
+      return message.reply(
+        enable
+          ? `✅ **DEVS MODE ENABLED** for **${target.displayName}** (\`User ID: ${updated.userCode}\`)! They can now access unreleased features, new dragons, and rarities.`
+          : `🔄 **DEVS MODE REMOVED** for **${target.displayName}** (\`User ID: ${updated.userCode}\`).`
+      );
+    }
+
+    return message.reply('❌ Usage: `.devsmode add @user` or `.devsmode remove @user`');
+  }
+
+  if (cmd === 'devaddrarity') {
+    const rawKey = String(args?.[0] || '').toUpperCase().replace(/[^A-Z0-9_]/g, '');
+    const name = String(args?.[1] || '').trim();
+    const hexRaw = String(args?.[2] || '#00ffff').trim().replace(/^#/, '');
+    const emojiInput = args?.[3];
+    const hpRange = parseStatRange(args?.[4], 600, 1400);
+    const atkRange = parseStatRange(args?.[5], 110, 260);
+    const defRange = parseStatRange(args?.[6], 30, 55);
+    const spdRange = parseStatRange(args?.[7], 1, 35);
+
+    if (!rawKey || !name || !emojiInput) {
+      return message.reply(
+        '❌ Usage: `.devaddrarity <KEY> <Name> <hexColor> <emojiNameOrId> <hpMin-hpMax> <atkMin-atkMax> <defMin-defMax> <spdMin-spdMax>`'
+      );
+    }
+
+    const parsedColor = Number.parseInt(hexRaw, 16);
+    const color = Number.isFinite(parsedColor) ? parsedColor : 0x00ffff;
+    const resolvedIcon = await resolvePortalOrRawEmoji(client || message.client, emojiInput);
+
+    const current = readUnreleasedContent();
+    current.rarities[rawKey] = {
+      key: rawKey,
+      name,
+      icon: resolvedIcon,
+      color,
+      baseShinyChancePct: 0.2,
+      unreleased: true,
+      stats: {
+        hp: hpRange,
+        atk: atkRange,
+        def: defRange,
+        spd: spdRange,
+      },
+    };
+    writeUnreleasedContent(current);
+
+    return message.reply(
+      `✨ Added unreleased rarity ${resolvedIcon} **${name}** (\`${rawKey}\`)!\n` +
+        `• **HP:** ${hpRange.min}-${hpRange.max} | **ATK:** ${atkRange.min}-${atkRange.max} | **DEF:** ${defRange.min}-${defRange.max} | **SPD:** ${spdRange.min}-${spdRange.max}`
+    );
+  }
+
+  if (cmd === 'devadddragon') {
+    const dragonId = String(args?.[0] || '').toLowerCase().replace(/[^a-z0-9_]/g, '');
+    const dragonName = String(args?.[1] || '').trim();
+    const rarityKey = String(args?.[2] || '').toUpperCase().trim();
+    const emojiInput = args?.[3];
+    const spawnChance = Math.max(0.01, Number(args?.[4] ?? 2));
+
+    if (!dragonId || !dragonName || !rarityKey || !emojiInput) {
+      return message.reply(
+        '❌ Usage: `.devadddragon <id> <name> <RARITY> <emojiNameOrId> [spawnChance]`'
+      );
+    }
+
+    if (!RARITIES[rarityKey]) {
+      return message.reply(
+        `❌ Unknown rarity \`${rarityKey}\`. Available: ${Object.keys(RARITIES).join(', ')}`
+      );
+    }
+
+    const resolvedIcon = await resolvePortalOrRawEmoji(client || message.client, emojiInput);
+    const current = readUnreleasedContent();
+    const filteredDragons = current.dragons.filter(
+      (d) => String(d.id).toLowerCase() !== dragonId
+    );
+
+    filteredDragons.push({
+      id: dragonId,
+      name: dragonName,
+      icon: resolvedIcon,
+      rarity: rarityKey,
+      spawnChance: Number.isFinite(spawnChance) ? spawnChance : 2,
+      unreleased: true,
+    });
+
+    writeUnreleasedContent({
+      ...current,
+      dragons: filteredDragons,
+    });
+
+    return message.reply(
+      `🐉 Added unreleased dragon ${resolvedIcon} **${dragonName}** (\`ID: ${dragonId}\`) • Rarity: ${RARITIES[rarityKey].icon} **${rarityKey}** • Spawn: **${spawnChance}%**`
+    );
+  }
+
+  if (cmd === 'devlistunreleased') {
+    const current = readUnreleasedContent();
+    const rel = getReleaseStageInfo();
+    const rarityEntries = Object.values(current.rarities || {});
+    const dragonEntries = current.dragons || [];
+
+    const rLines =
+      rarityEntries.length > 0
+        ? rarityEntries.map((r) => `• ${r.icon} **${r.name}** (\`${r.key}\`)`).join('\n')
+        : '• *None*';
+
+    const dLines =
+      dragonEntries.length > 0
+        ? dragonEntries
+            .map(
+              (d) =>
+                `• ${d.icon} **${d.name}** (\`ID: ${d.id}\`) — \`${d.rarity}\` (${d.spawnChance}%)`
+            )
+            .join('\n')
+        : '• *None*';
+
+    return message.reply(
+      `📦 **UNRELEASED CONTENT QUEUE** (Stage: **${rel.releaseStage.toUpperCase()}**)\n\n` +
+        `**Rarities (${rarityEntries.length}):**\n${rLines}\n\n` +
+        `**Dragons (${dragonEntries.length}):**\n${dLines}`
+    );
+  }
+
+  if (['devreleasebeta', 'devrb', 'devreleasemain', 'devrm'].includes(cmd)) {
+    const isMainRelease = cmd === 'devreleasemain' || cmd === 'devrm';
+    const targetStage = isMainRelease ? 'main' : 'beta';
+    const currentSettings = getReleaseStageInfo();
+
+    if (currentSettings.releaseStage === targetStage) {
+      return message.reply(
+        isMainRelease
+          ? 'ℹ️ Content is **already released to MAIN (Public)**!'
+          : 'ℹ️ Content is **already released to BETA TESTERS**!'
+      );
+    }
+
+    const confirmEmbed = new EmbedBuilder()
+      .setColor(isMainRelease ? 0x2ecc71 : 0xf1c40f)
+      .setTitle(
+        isMainRelease
+          ? '🚀 CONFIRM MAIN PUBLIC RELEASE'
+          : '🧪 CONFIRM BETA TESTER RELEASE'
+      )
+      .setDescription(
+        isMainRelease
+          ? 'Are you sure you want to release all unreleased features, dragons, and rarities to **MAIN (Public for ALL players)**?'
+          : 'Are you sure you want to release all unreleased features, dragons, and rarities to **BETA TESTERS**?'
+      )
+      .setFooter({ text: 'Click Confirm to proceed or Cancel to abort (expires in 30s).' });
+
+    const row = new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId(`devrel_confirm_${targetStage}`)
+        .setLabel('Confirm')
+        .setStyle(ButtonStyle.Success),
+      new ButtonBuilder()
+        .setCustomId('devrel_cancel')
+        .setLabel('Cancel')
+        .setStyle(ButtonStyle.Danger)
+    );
+
+    const promptMsg = await message.reply({
+      embeds: [confirmEmbed],
+      components: [row],
+    });
+
+    const collector = promptMsg.createMessageComponentCollector({
+      filter: (i) => i.user.id === OWNER_ID,
+      time: 30000,
+      max: 1,
+    });
+
+    collector.on('collect', async (interaction) => {
+      if (interaction.customId === 'devrel_cancel') {
+        const cancelEmbed = new EmbedBuilder()
+          .setColor(0xe74c3c)
+          .setTitle('❌ Release Cancelled')
+          .setDescription(
+            `Cancelled **${isMainRelease ? 'Main Public' : 'Beta Tester'}** release. Stage remains **${currentSettings.releaseStage.toUpperCase()}**.`
+          );
+        return interaction.update({ embeds: [cancelEmbed], components: [] });
+      }
+
+      const updated = setReleaseStageInfo(targetStage);
+      const doneEmbed = new EmbedBuilder()
+        .setColor(0x2ecc71)
+        .setTitle(
+          isMainRelease
+            ? '🎉 RELEASED TO MAIN (PUBLIC)!'
+            : '🧪 RELEASED TO BETA TESTERS!'
+        )
+        .setDescription(
+          isMainRelease
+            ? 'All unreleased dragons, rarities, and features are now **LIVE for all players**!'
+            : 'All unreleased dragons, rarities, and features are now **LIVE for Beta Testers & Devs**!'
+        )
+        .setFooter({ text: `Active Release Stage: ${updated.releaseStage.toUpperCase()}` });
+
+      return interaction.update({ embeds: [doneEmbed], components: [] });
+    });
+
+    collector.on('end', (collected) => {
+      if (collected.size === 0) {
+        promptMsg
+          .edit({ content: '⏳ Release confirmation timed out.', components: [] })
+          .catch(() => {});
+      }
+    });
+  }
+}
+
 module.exports = {
   name: 'admin',
   aliases: ['adm', 'mod'],
   description:
     'Bot owner commands for managing players, dragons, economy, points, bans, tester mode, events, cache, and maintenance',
-  async execute(message, args) {
+  handleDevReleaseCommands,
+  async execute(message, args, client) {
     if (!isAuthorizedAdmin(message)) {
       return message.reply('❌ Only the bot owner can use this command.');
     }
 
     const sub = String(args?.[0] || '').toLowerCase();
 
+    if (
+      [
+        'devsmode',
+        'devreleasebeta',
+        'devrb',
+        'devreleasemain',
+        'devrm',
+        'devadddragon',
+        'devaddrarity',
+        'devlistunreleased',
+      ].includes(sub)
+    ) {
+      return handleDevReleaseCommands(message, sub, args.slice(1), client || message.client);
+    }
+
     if (!sub) {
       const maint = getBotMaintenance();
+      const rel = getReleaseStageInfo();
       const statusBadge = maint.disabled ? '🔴 DISABLED (Maintenance)' : '🟢 ENABLED (Online)';
 
       const helpEmbed = new EmbedBuilder()
         .setColor(0x2b2d31)
         .setTitle('🛠️ OWNER ADMIN COMMANDS')
         .setDescription(
-          `**Bot Status:** ${statusBadge}\n\n` +
+          `**Bot Status:** ${statusBadge} | **Release Stage:** \`${rel.releaseStage.toUpperCase()}\`\n\n` +
             '• `.admin status` (`ram` / `rom`) — View RAM, ROM/disk storage, cache & uptime\n' +
             '• `.admin clearcache` (`cc`) — Clear Discord RAM cache\n' +
+            '• `.devsmode add @user` / `.devsmode remove @user` — Grant/revoke unreleased access\n' +
+            '• `.devadddragon <id> <name> <rarity> <emojiNameOrId> [spawnChance]` — Add unreleased dragon\n' +
+            '• `.devaddrarity <KEY> <Name> <hexColor> <emojiNameOrId> <hp> <atk> <def> <spd>` — Add unreleased rarity\n' +
+            '• `.devlistunreleased` — List queued unreleased dragons & rarities\n' +
+            '• `.devreleasebeta` (`.devrb`) — Release to Beta Testers (Confirm/Cancel)\n' +
+            '• `.devreleasemain` (`.devrm`) — Release to Main Public (Confirm/Cancel)\n' +
             '• `.admin givedragon` — View the list of Dragons and their IDs\n' +
             '• `.admin givedragon <user|7-digit-id> <dragon-id> [shiny] [lunar]` — Give a dragon to a player\n' +
             '• `.admin givecoins <user|7-digit-id> <amount>` — Add or deduct Dragon Coins\n' +
