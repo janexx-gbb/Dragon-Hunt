@@ -224,6 +224,27 @@ const BASE_DRAGONS = [
 
 const DRAGONS = [...BASE_DRAGONS];
 
+function normalizeSingleRange(rangeObj, fallbackMin, fallbackMax) {
+  const minVal = Number(rangeObj?.min);
+  const maxVal = Number(rangeObj?.max);
+  const lo = Number.isFinite(minVal) ? Math.max(1, Math.round(minVal)) : fallbackMin;
+  const hi = Number.isFinite(maxVal) ? Math.max(lo, Math.round(maxVal)) : Math.max(lo, fallbackMax);
+  return { min: lo, max: hi };
+}
+
+function normalizeCustomStats(customStats, fallbackRanges) {
+  if (!customStats || typeof customStats !== 'object') return null;
+  const out = {};
+  for (const statKey of ['hp', 'atk', 'def', 'spd']) {
+    const incoming = customStats[statKey];
+    if (incoming && typeof incoming === 'object') {
+      const fb = fallbackRanges?.[statKey] || { min: 10, max: 100 };
+      out[statKey] = normalizeSingleRange(incoming, fb.min, fb.max);
+    }
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
+
 function readUnreleasedContent() {
   if (!fs.existsSync(unreleasedPath)) {
     return { rarities: {}, dragons: [] };
@@ -252,7 +273,6 @@ function writeUnreleasedContent(payload) {
 function reloadDynamicContent() {
   const { rarities, dragons } = readUnreleasedContent();
 
-  // Reset and re-merge RARITIES in-place so existing references stay live
   Object.keys(RARITIES).forEach((k) => {
     if (!BASE_RARITIES[k]) delete RARITIES[k];
   });
@@ -269,33 +289,24 @@ function reloadDynamicContent() {
       baseShinyChancePct: Number(rObj.baseShinyChancePct ?? 0.2),
       unreleased: true,
       stats: {
-        hp: {
-          min: Number(rObj.stats?.hp?.min ?? 500),
-          max: Number(rObj.stats?.hp?.max ?? 1200),
-        },
-        atk: {
-          min: Number(rObj.stats?.atk?.min ?? 100),
-          max: Number(rObj.stats?.atk?.max ?? 250),
-        },
-        def: {
-          min: Number(rObj.stats?.def?.min ?? 25),
-          max: Number(rObj.stats?.def?.max ?? 50),
-        },
-        spd: {
-          min: Number(rObj.stats?.spd?.min ?? 1),
-          max: Number(rObj.stats?.spd?.max ?? 35),
-        },
+        hp: normalizeSingleRange(rObj.stats?.hp, 500, 1200),
+        atk: normalizeSingleRange(rObj.stats?.atk, 100, 250),
+        def: normalizeSingleRange(rObj.stats?.def, 25, 50),
+        spd: normalizeSingleRange(rObj.stats?.spd, 1, 35),
       },
     };
   }
 
-  // Reset and re-merge DRAGONS in-place
   DRAGONS.length = 0;
   DRAGONS.push(...BASE_DRAGONS);
 
   for (const d of dragons) {
     if (!d || typeof d !== 'object' || !d.id || !d.name) continue;
     const rarityKey = String(d.rarity || 'COMMON').toUpperCase();
+    const resolvedRarity = RARITIES[rarityKey] ? rarityKey : 'COMMON';
+    const rarityRanges = RARITIES[resolvedRarity].stats;
+    const normalizedCustom = normalizeCustomStats(d.customStats, rarityRanges);
+
     const existingIdx = DRAGONS.findIndex(
       (item) => String(item.id).toLowerCase() === String(d.id).toLowerCase()
     );
@@ -303,8 +314,9 @@ function reloadDynamicContent() {
       id: String(d.id).toLowerCase().trim(),
       name: String(d.name).trim(),
       icon: String(d.icon || '🐉').trim(),
-      rarity: RARITIES[rarityKey] ? rarityKey : 'COMMON',
+      rarity: resolvedRarity,
       spawnChance: Math.max(0, Number(d.spawnChance ?? 5)),
+      customStats: normalizedCustom,
       unreleased: true,
     };
     if (existingIdx >= 0) {
@@ -315,7 +327,6 @@ function reloadDynamicContent() {
   }
 }
 
-// Initial load on startup
 reloadDynamicContent();
 
 function getReleaseStageFromDisk() {
@@ -358,6 +369,40 @@ function getDragonTemplateByIdOrName(query) {
         String(d.name).toLowerCase().includes(q)
     ) || null
   );
+}
+
+function getDragonStatRanges(rarityKey, dragonOrCustomStats = null) {
+  reloadDynamicContent();
+  const upperKey = String(rarityKey || 'COMMON').toUpperCase();
+  const rarityObj = RARITIES[upperKey] || RARITIES.COMMON;
+  const baseRanges = rarityObj.stats;
+
+  const rawCustom =
+    dragonOrCustomStats && typeof dragonOrCustomStats === 'object'
+      ? dragonOrCustomStats.customStats || dragonOrCustomStats
+      : null;
+
+  if (!rawCustom || typeof rawCustom !== 'object') {
+    return baseRanges;
+  }
+
+  return {
+    hp: rawCustom.hp ? normalizeSingleRange(rawCustom.hp, baseRanges.hp.min, baseRanges.hp.max) : baseRanges.hp,
+    atk: rawCustom.atk ? normalizeSingleRange(rawCustom.atk, baseRanges.atk.min, baseRanges.atk.max) : baseRanges.atk,
+    def: rawCustom.def ? normalizeSingleRange(rawCustom.def, baseRanges.def.min, baseRanges.def.max) : baseRanges.def,
+    spd: rawCustom.spd ? normalizeSingleRange(rawCustom.spd, baseRanges.spd.min, baseRanges.spd.max) : baseRanges.spd,
+  };
+}
+
+function getDragonMaxStatsPreview(rarityKey, dragonOrCustomStats = null, isLunar = false) {
+  const ranges = getDragonStatRanges(rarityKey, dragonOrCustomStats);
+  const mult = isLunar ? 1.15 : 1;
+  return {
+    hp: Math.round(ranges.hp.max * mult),
+    atk: Math.round(ranges.atk.max * mult),
+    def: Math.round(ranges.def.max * mult),
+    spd: Math.round(ranges.spd.max * mult),
+  };
 }
 
 function getSpawnPool(includeEvent = false, nowMs = Date.now(), userRecord = null) {
@@ -439,14 +484,19 @@ function rollNerfedTpsPercentage(luckMultiplier = 1) {
   return Math.max(10, Math.min(100, Number(rolled.toFixed(1))));
 }
 
-function rollDragonStats(rarityKey, luckMultiplier = 1, forceMax = false, maxStatsChancePct = 0, isLunar = false) {
-  reloadDynamicContent();
-  const upperKey = String(rarityKey || 'COMMON').toUpperCase();
-  const rarityObj = RARITIES[upperKey] || RARITIES.COMMON;
-  const ranges = rarityObj.stats;
+function rollDragonStats(
+  rarityKey,
+  luckMultiplier = 1,
+  forceMax = false,
+  maxStatsChancePct = 0,
+  isLunar = false,
+  customStats = null
+) {
+  const ranges = getDragonStatRanges(rarityKey, customStats);
 
   const shouldForceMax =
-    Boolean(forceMax) || (Number(maxStatsChancePct || 0) > 0 && Math.random() * 100 < Number(maxStatsChancePct));
+    Boolean(forceMax) ||
+    (Number(maxStatsChancePct || 0) > 0 && Math.random() * 100 < Number(maxStatsChancePct));
 
   const tpsPct = shouldForceMax ? 100 : rollNerfedTpsPercentage(luckMultiplier);
   const tpsRatio = Math.max(0.1, Math.min(1, tpsPct / 100));
@@ -492,9 +542,8 @@ function getScaledStats(dragonInstance) {
 }
 
 function getDragonTpsPercentage(dragonInstance) {
-  reloadDynamicContent();
-  const rarityObj = RARITIES[dragonInstance?.rarity] || RARITIES.COMMON;
-  const maxRanges = rarityObj.stats;
+  const tpl = getDragonTemplateByIdOrName(dragonInstance?.speciesId || dragonInstance?.id || dragonInstance?.name);
+  const maxRanges = getDragonStatRanges(dragonInstance?.rarity, dragonInstance?.customStats || tpl?.customStats || null);
   const base = dragonInstance?.baseStats || {
     hp: maxRanges.hp.min,
     atk: maxRanges.atk.min,
@@ -559,6 +608,8 @@ module.exports = {
   reloadDynamicContent,
   isAnimeEventActive,
   getDragonTemplateByIdOrName,
+  getDragonStatRanges,
+  getDragonMaxStatsPreview,
   getSpawnPool,
   rollDragonEncounter,
   rollShinyChance,
