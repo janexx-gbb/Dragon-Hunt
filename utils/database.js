@@ -1,4 +1,3 @@
-
 const fs = require('fs');
 const path = require('path');
 const { RARITIES, DRAGONS } = require('../data/dragons');
@@ -53,6 +52,31 @@ const MAX_DRAGON_LEVEL = 50;
 const MAX_DRAGON_REBIRTHS = 5;
 const MAX_DP_RAW = 1e36;
 const TESTER_INFINITE_AMOUNT = 999999999999;
+
+const ISOLATED_MODE_KEYS = new Set([
+  'coins',
+  'dust',
+  'eventCoins',
+  'bracelets',
+  'equippedBracelet',
+  'exoticPity',
+  'playerLevel',
+  'playerXp',
+  'points',
+  'world',
+  'worldWins',
+  'badges',
+  'activeDragonId',
+  'eggs',
+  'encountersCount',
+  'talismans',
+  'items',
+  'dragons',
+  'team',
+  'nextDragonId',
+  'journey',
+  'totalDragonPower',
+]);
 
 const DP_SUFFIXES = [
   { value: 1e36, suffix: 'ddc' },
@@ -184,8 +208,8 @@ function computeDragonPowerValue(dragon) {
   return Math.max(0, (basePower + levelUpBonus) * rebirthMult);
 }
 
-function computeTotalDragonPowerRaw(user) {
-  const dragons = Array.isArray(user?.dragons) ? user.dragons : [];
+function computeTotalDragonPowerRaw(container) {
+  const dragons = Array.isArray(container?.dragons) ? container.dragons : [];
   let sum = 0;
   for (const d of dragons) {
     sum += computeDragonPowerValue(d);
@@ -257,35 +281,6 @@ function buildTesterDragonsRoster(existingDragons = []) {
   });
 }
 
-function createSnapshotForBackup(userObj) {
-  return JSON.parse(
-    JSON.stringify({
-      coins: userObj.coins,
-      dust: userObj.dust,
-      eventCoins: userObj.eventCoins,
-      betaDragonClaimed: userObj.betaDragonClaimed,
-      bracelets: userObj.bracelets,
-      equippedBracelet: userObj.equippedBracelet,
-      exoticPity: userObj.exoticPity,
-      playerLevel: userObj.playerLevel,
-      playerXp: userObj.playerXp,
-      points: userObj.points,
-      world: userObj.world,
-      worldWins: userObj.worldWins,
-      badges: userObj.badges,
-      activeDragonId: userObj.activeDragonId,
-      eggs: userObj.eggs,
-      encountersCount: userObj.encountersCount,
-      talismans: userObj.talismans,
-      items: userObj.items,
-      dragons: userObj.dragons,
-      team: userObj.team,
-      nextDragonId: userObj.nextDragonId,
-      journey: userObj.journey || {},
-    })
-  );
-}
-
 function normalizeBanInfo(rawBan) {
   if (!rawBan || typeof rawBan !== 'object' || !rawBan.active) return null;
   const hasReason = typeof rawBan.reason === 'string' && rawBan.reason.trim();
@@ -338,84 +333,253 @@ function normalizeDragonItem(d, idx) {
   };
 }
 
-function normalizeUserRecord(raw = {}, existingDb = null, userId = null) {
-  const u = raw && typeof raw === 'object' ? raw : {};
-  const dragons = Array.isArray(u.dragons) ? u.dragons : [];
-  const team = Array.isArray(u.team) ? u.team : [];
-  const badges = Array.isArray(u.badges) ? u.badges : [];
-  const eggs = Array.isArray(u.eggs) ? u.eggs : [];
+function createZeroSandboxState(opts = {}) {
+  const dragons = Array.isArray(opts.dragons) ? opts.dragons.map(normalizeDragonItem) : [];
+  const team = Array.isArray(opts.team) ? opts.team : [];
+  const badges = Array.isArray(opts.badges) ? opts.badges : [];
+  const eggs = Array.isArray(opts.eggs) ? opts.eggs : [];
 
-  const existingCode = String(u.userCode || '').trim();
-  const userCode = /^\d{7}$/.test(existingCode)
-    ? existingCode
-    : generateUniqueUserCode(existingDb || {}, userId);
-
-  const isTester = Boolean(u.testerMode);
-  const testerBackup =
-    u.testerBackup && typeof u.testerBackup === 'object' ? u.testerBackup : null;
-
-  const normalizedDragons = isTester
-    ? buildTesterDragonsRoster(dragons)
-    : dragons.map(normalizeDragonItem);
-
-  const activeDragonId =
-    typeof u.activeDragonId === 'number' &&
-    normalizedDragons.some((d) => d.id === u.activeDragonId)
-      ? u.activeDragonId
-      : normalizedDragons[0]?.id || null;
-
-  const normalizedBracelets = {
+  const bracelets = {
     common_bracelet: 0,
     blue_bracelet: 0,
     green_bracelet: 0,
     ruby_bracelet: 0,
     lunar_bracelet: 0,
-    ...(u.bracelets && typeof u.bracelets === 'object' ? u.bracelets : {}),
+    ...(opts.bracelets && typeof opts.bracelets === 'object' ? opts.bracelets : {}),
   };
 
   const hasBraceletStock =
-    typeof u.equippedBracelet === 'string' &&
-    Object.prototype.hasOwnProperty.call(normalizedBracelets, u.equippedBracelet) &&
-    Number(normalizedBracelets[u.equippedBracelet] || 0) > 0;
+    typeof opts.equippedBracelet === 'string' &&
+    Object.prototype.hasOwnProperty.call(bracelets, opts.equippedBracelet) &&
+    Number(bracelets[opts.equippedBracelet] || 0) > 0;
 
-  const normalizedJourney =
-    u.journey && typeof u.journey === 'object' ? u.journey : {};
-
-  const user = {
-    userCode,
-    ban: normalizeBanInfo(u.ban),
-    testerMode: isTester,
-    testerBackup,
-    betaDragonClaimed: Boolean(u.betaDragonClaimed),
-    coins: isTester
-      ? TESTER_INFINITE_AMOUNT
-      : Number.isFinite(Number(u.coins))
-        ? Math.max(0, Number(u.coins))
-        : 200,
-    dust: isTester
-      ? TESTER_INFINITE_AMOUNT
-      : Number.isFinite(Number(u.dust))
-        ? Math.max(0, Number(u.dust))
-        : 0,
-    eventCoins: isTester
-      ? TESTER_INFINITE_AMOUNT
-      : Number.isFinite(Number(u.eventCoins))
-        ? Math.max(0, Number(u.eventCoins))
-        : 0,
-    bracelets: normalizedBracelets,
-    equippedBracelet: hasBraceletStock ? u.equippedBracelet : null,
-    exoticPity: Number.isFinite(Number(u.exoticPity)) ? Number(u.exoticPity) : 0,
-    playerLevel: isTester
-      ? MAX_PLAYER_LEVEL
-      : Math.max(1, Math.min(MAX_PLAYER_LEVEL, Number(u.playerLevel || 1))),
-    playerXp: Math.max(0, Number(u.playerXp || 0)),
-    points: Number.isFinite(Number(u.points)) ? Math.max(0, Number(u.points)) : 0,
-    world: Math.max(1, Number(u.world || 1)),
-    worldWins: Math.max(0, Number(u.worldWins || 0)),
+  const state = {
+    coins: Number.isFinite(Number(opts.coins)) ? Math.max(0, Number(opts.coins)) : 0,
+    dust: Number.isFinite(Number(opts.dust)) ? Math.max(0, Number(opts.dust)) : 0,
+    eventCoins: Number.isFinite(Number(opts.eventCoins))
+      ? Math.max(0, Number(opts.eventCoins))
+      : 0,
+    bracelets,
+    equippedBracelet: hasBraceletStock ? opts.equippedBracelet : null,
+    exoticPity: Number.isFinite(Number(opts.exoticPity)) ? Number(opts.exoticPity) : 0,
+    playerLevel: Math.max(1, Math.min(MAX_PLAYER_LEVEL, Number(opts.playerLevel || 1))),
+    playerXp: Math.max(0, Number(opts.playerXp || 0)),
+    points: Number.isFinite(Number(opts.points)) ? Math.max(0, Number(opts.points)) : 0,
+    world: Math.max(1, Number(opts.world || 1)),
+    worldWins: Math.max(0, Number(opts.worldWins || 0)),
     badges,
-    activeDragonId,
+    activeDragonId:
+      typeof opts.activeDragonId === 'number' &&
+      dragons.some((d) => d.id === opts.activeDragonId)
+        ? opts.activeDragonId
+        : dragons[0]?.id || null,
     eggs,
-    encountersCount: Math.max(0, Number(u.encountersCount || 0)),
+    encountersCount: Math.max(0, Number(opts.encountersCount || 0)),
+    talismans: {
+      common: 0,
+      rare: 0,
+      epic: 0,
+      master: 0,
+      exotic: 0,
+      ...(opts.talismans && typeof opts.talismans === 'object' ? opts.talismans : {}),
+    },
+    items: {
+      apple: 0,
+      bread: 0,
+      golden_apple: 0,
+      rainbow_apple: 0,
+      ...(opts.items && typeof opts.items === 'object' ? opts.items : {}),
+    },
+    dragons,
+    team,
+    nextDragonId: dragons.length + 1,
+    journey: opts.journey && typeof opts.journey === 'object' ? opts.journey : {},
+  };
+
+  state.totalDragonPower = computeTotalDragonPowerRaw(state);
+  return state;
+}
+
+function getActiveSandboxContainer(userRecord) {
+  if (!userRecord || typeof userRecord !== 'object') return null;
+  if (userRecord.devsMode) {
+    if (!userRecord.devProfile || typeof userRecord.devProfile !== 'object') {
+      userRecord.devProfile = createZeroSandboxState();
+    }
+    return userRecord.devProfile;
+  }
+  if (userRecord.testerMode) {
+    if (!userRecord.testerProfile || typeof userRecord.testerProfile !== 'object') {
+      userRecord.testerProfile = createZeroSandboxState();
+    }
+    return userRecord.testerProfile;
+  }
+  return null;
+}
+
+function wrapEffectiveUser(userRecord) {
+  if (!userRecord || typeof userRecord !== 'object') return userRecord;
+  const activeSandbox = getActiveSandboxContainer(userRecord);
+  if (!activeSandbox) return userRecord;
+
+  return new Proxy(userRecord, {
+    get(target, prop) {
+      if (ISOLATED_MODE_KEYS.has(prop)) {
+        return activeSandbox[prop];
+      }
+      return target[prop];
+    },
+    set(target, prop, value) {
+      if (ISOLATED_MODE_KEYS.has(prop)) {
+        activeSandbox[prop] = value;
+        return true;
+      }
+      target[prop] = value;
+      return true;
+    },
+  });
+}
+
+function normalizeUserRecord(raw = {}, existingDb = null, userId = null) {
+  const u = raw && typeof raw === 'object' ? raw : {};
+  const existingCode = String(u.userCode || '').trim();
+  const userCode = /^\d{7}$/.test(existingCode)
+    ? existingCode
+    : generateUniqueUserCode(existingDb || {}, userId);
+
+  const isDevs = Boolean(u.devsMode);
+  const isTester = Boolean(u.testerMode);
+
+  // Main profile fields (always separate from devProfile & testerProfile)
+  let mainCoins = Number.isFinite(Number(u.coins)) ? Math.max(0, Number(u.coins)) : 200;
+  let mainDust = Number.isFinite(Number(u.dust)) ? Math.max(0, Number(u.dust)) : 0;
+  let mainEventCoins = Number.isFinite(Number(u.eventCoins))
+    ? Math.max(0, Number(u.eventCoins))
+    : 0;
+  let mainPlayerLevel = Math.max(
+    1,
+    Math.min(MAX_PLAYER_LEVEL, Number(u.playerLevel || 1))
+  );
+  let mainPlayerXp = Math.max(0, Number(u.playerXp || 0));
+  let mainPoints = Number.isFinite(Number(u.points)) ? Math.max(0, Number(u.points)) : 0;
+  let mainDragons = Array.isArray(u.dragons) ? u.dragons.map(normalizeDragonItem) : [];
+  let mainTeam = Array.isArray(u.team) ? u.team : [];
+  let mainActiveDragonId = u.activeDragonId ?? null;
+  let mainEggs = Array.isArray(u.eggs) ? u.eggs : [];
+  let mainBadges = Array.isArray(u.badges) ? u.badges : [];
+  let mainEncountersCount = Math.max(0, Number(u.encountersCount || 0));
+  let mainExoticPity = Number.isFinite(Number(u.exoticPity)) ? Number(u.exoticPity) : 0;
+  let mainWorld = Math.max(1, Number(u.world || 1));
+  let mainWorldWins = Math.max(0, Number(u.worldWins || 0));
+  let mainBracelets = u.bracelets;
+  let mainEquippedBracelet = u.equippedBracelet;
+  let mainTalismans = u.talismans;
+  let mainItems = u.items;
+  let mainJourney = u.journey;
+
+  // Migrate legacy testerBackup if present
+  let initialTesterProfile =
+    u.testerProfile && typeof u.testerProfile === 'object' ? u.testerProfile : null;
+
+  if (isTester && u.testerBackup && typeof u.testerBackup === 'object') {
+    const b = u.testerBackup;
+    initialTesterProfile = {
+      coins: mainCoins,
+      dust: mainDust,
+      eventCoins: mainEventCoins,
+      playerLevel: mainPlayerLevel,
+      playerXp: mainPlayerXp,
+      points: mainPoints,
+      dragons: mainDragons,
+      team: mainTeam,
+      activeDragonId: mainActiveDragonId,
+      eggs: mainEggs,
+      badges: mainBadges,
+      encountersCount: mainEncountersCount,
+      exoticPity: mainExoticPity,
+      world: mainWorld,
+      worldWins: mainWorldWins,
+      bracelets: mainBracelets,
+      equippedBracelet: mainEquippedBracelet,
+      talismans: mainTalismans,
+      items: mainItems,
+      journey: mainJourney,
+    };
+
+    mainCoins = Number(b.coins || 0);
+    mainDust = Number(b.dust || 0);
+    mainEventCoins = Number(b.eventCoins || 0);
+    mainPoints = Number(b.points || 0);
+    mainPlayerLevel = Math.max(1, Math.min(MAX_PLAYER_LEVEL, Number(b.playerLevel || 1)));
+    mainPlayerXp = Math.max(0, Number(b.playerXp || 0));
+    mainDragons = Array.isArray(b.dragons) ? b.dragons.map(normalizeDragonItem) : [];
+    mainTeam = Array.isArray(b.team) ? b.team : [];
+    mainActiveDragonId = b.activeDragonId ?? null;
+    mainEggs = Array.isArray(b.eggs) ? b.eggs : [];
+    mainBadges = Array.isArray(b.badges) ? b.badges : [];
+    mainEncountersCount = Math.max(0, Number(b.encountersCount || 0));
+    mainExoticPity = Number(b.exoticPity || 0);
+    mainWorld = Math.max(1, Number(b.world || 1));
+    mainWorldWins = Math.max(0, Number(b.worldWins || 0));
+    mainBracelets = b.bracelets;
+    mainEquippedBracelet = b.equippedBracelet;
+    mainTalismans = b.talismans;
+    mainItems = b.items;
+    mainJourney = b.journey;
+  }
+
+  const mainState = createZeroSandboxState({
+    coins: mainCoins,
+    dust: mainDust,
+    eventCoins: mainEventCoins,
+    bracelets: mainBracelets,
+    equippedBracelet: mainEquippedBracelet,
+    exoticPity: mainExoticPity,
+    playerLevel: mainPlayerLevel,
+    playerXp: mainPlayerXp,
+    points: mainPoints,
+    world: mainWorld,
+    worldWins: mainWorldWins,
+    badges: mainBadges,
+    activeDragonId: mainActiveDragonId,
+    eggs: mainEggs,
+    encountersCount: mainEncountersCount,
+    talismans: mainTalismans,
+    items: mainItems,
+    dragons: mainDragons,
+    team: mainTeam,
+    journey: mainJourney,
+  });
+
+  // Dev profile starts at 0 stats unless modified in devsMode
+  const devState = createZeroSandboxState(
+    u.devProfile && typeof u.devProfile === 'object' ? u.devProfile : {}
+  );
+
+  // Tester profile (isolated from main)
+  const testerBase = initialTesterProfile || {};
+  const testerDragons = isTester
+    ? buildTesterDragonsRoster(testerBase.dragons || [])
+    : Array.isArray(testerBase.dragons)
+      ? testerBase.dragons
+      : [];
+
+  const testerState = createZeroSandboxState({
+    ...testerBase,
+    coins: isTester ? TESTER_INFINITE_AMOUNT : testerBase.coins ?? 0,
+    dust: isTester ? TESTER_INFINITE_AMOUNT : testerBase.dust ?? 0,
+    eventCoins: isTester ? TESTER_INFINITE_AMOUNT : testerBase.eventCoins ?? 0,
+    playerLevel: isTester ? MAX_PLAYER_LEVEL : testerBase.playerLevel ?? 1,
+    playerXp: isTester ? 0 : testerBase.playerXp ?? 0,
+    dragons: testerDragons,
+    team: isTester
+      ? testerDragons.slice(0, 3).map((d) => d.id)
+      : Array.isArray(testerBase.team)
+        ? testerBase.team
+        : [],
+    activeDragonId: isTester
+      ? testerDragons[0]?.id || null
+      : testerBase.activeDragonId ?? null,
     talismans: isTester
       ? {
           common: TESTER_INFINITE_AMOUNT,
@@ -424,51 +588,80 @@ function normalizeUserRecord(raw = {}, existingDb = null, userId = null) {
           master: TESTER_INFINITE_AMOUNT,
           exotic: TESTER_INFINITE_AMOUNT,
         }
-      : {
-          common: 0,
-          rare: 0,
-          epic: 0,
-          master: 0,
-          exotic: 0,
-          ...(u.talismans && typeof u.talismans === 'object' ? u.talismans : {}),
-        },
-    items: {
-      apple: 0,
-      bread: 0,
-      golden_apple: 0,
-      rainbow_apple: 0,
-      ...(u.items && typeof u.items === 'object' ? u.items : {}),
-    },
-    dragons: normalizedDragons,
-    team: isTester ? normalizedDragons.slice(0, 3).map((d) => d.id) : team,
-    nextDragonId: normalizedDragons.length + 1,
-    journey: normalizedJourney,
-  };
+      : testerBase.talismans,
+  });
 
-  user.totalDragonPower = computeTotalDragonPowerRaw(user);
-  return user;
+  return {
+    userCode,
+    ban: normalizeBanInfo(u.ban),
+    devsMode: isDevs,
+    devProfile: devState,
+    testerMode: isTester,
+    testerProfile: testerState,
+    betaDragonClaimed: Boolean(u.betaDragonClaimed),
+    // Root fields always reflect MAIN account only (never dev or tester)
+    coins: mainState.coins,
+    dust: mainState.dust,
+    eventCoins: mainState.eventCoins,
+    bracelets: mainState.bracelets,
+    equippedBracelet: mainState.equippedBracelet,
+    exoticPity: mainState.exoticPity,
+    playerLevel: mainState.playerLevel,
+    playerXp: mainState.playerXp,
+    points: mainState.points,
+    world: mainState.world,
+    worldWins: mainState.worldWins,
+    badges: mainState.badges,
+    activeDragonId: mainState.activeDragonId,
+    eggs: mainState.eggs,
+    encountersCount: mainState.encountersCount,
+    talismans: mainState.talismans,
+    items: mainState.items,
+    dragons: mainState.dragons,
+    team: mainState.team,
+    nextDragonId: mainState.nextDragonId,
+    journey: mainState.journey,
+    totalDragonPower: mainState.totalDragonPower,
+  };
+}
+
+function finalizeRecordBeforeSave(rec) {
+  rec.totalDragonPower = computeTotalDragonPowerRaw(rec);
+  if (rec.devProfile) {
+    rec.devProfile.totalDragonPower = computeTotalDragonPowerRaw(rec.devProfile);
+  }
+  if (rec.testerProfile) {
+    rec.testerProfile.totalDragonPower = computeTotalDragonPowerRaw(rec.testerProfile);
+  }
+  return rec;
 }
 
 function grantBetaTesterDragonOnce(userId) {
   let granted = false;
   let betaDragon = null;
 
-  updateUser(userId, (u) => {
-    const backup =
-      u.testerBackup && typeof u.testerBackup === 'object' ? u.testerBackup : null;
-    if (u.betaDragonClaimed || backup?.betaDragonClaimed) {
-      return u;
-    }
+  const db = loadDB();
+  const key = String(userId);
+  const current = normalizeUserRecord(db[key], db, key);
 
-    const betaSpecies = DRAGONS.find((d) => d.id === 'beta_dragon') || {
-      id: 'beta_dragon',
-      name: 'Beta Dragon',
-      icon: '<a:Betatesters:1577456524131832029>',
-      rarity: 'EVENT',
-    };
+  if (current.betaDragonClaimed) {
+    return { granted: false, dragon: null };
+  }
 
-    const newDragon = {
-      id: 1,
+  const betaSpecies = DRAGONS.find((d) => d.id === 'beta_dragon') || {
+    id: 'beta_dragon',
+    name: 'Beta Dragon',
+    icon: '<a:Betatesters:1577456524131832029>',
+    rarity: 'EVENT',
+  };
+
+  const mainDragons = Array.isArray(current.dragons) ? [...current.dragons] : [];
+  const nextId =
+    mainDragons.reduce((maxId, d) => Math.max(maxId, Number(d?.id || 0)), 0) + 1;
+
+  betaDragon = normalizeDragonItem(
+    {
+      id: nextId,
       speciesId: betaSpecies.id,
       name: betaSpecies.name,
       icon: betaSpecies.icon,
@@ -488,62 +681,57 @@ function grantBetaTesterDragonOnce(userId) {
         hour: '2-digit',
         minute: '2-digit',
       }),
-    };
+    },
+    nextId - 1
+  );
 
-    u.betaDragonClaimed = true;
-    betaDragon = newDragon;
+  mainDragons.push(betaDragon);
+  current.dragons = mainDragons;
+  current.nextDragonId = nextId + 1;
+  if (!current.activeDragonId) current.activeDragonId = betaDragon.id;
+  current.betaDragonClaimed = true;
+  granted = true;
 
-    if (backup) {
-      const bDragons = Array.isArray(backup.dragons) ? [...backup.dragons] : [];
-      newDragon.id = bDragons.length + 1;
-      bDragons.push(newDragon);
-      backup.betaDragonClaimed = true;
-      backup.dragons = bDragons;
-      backup.nextDragonId = bDragons.length + 1;
-      if (!backup.activeDragonId) backup.activeDragonId = newDragon.id;
-      u.testerBackup = backup;
-    } else {
-      const mainDragons = Array.isArray(u.dragons) ? [...u.dragons] : [];
-      newDragon.id = mainDragons.length + 1;
-      mainDragons.push(newDragon);
-      u.dragons = mainDragons;
-      u.nextDragonId = mainDragons.length + 1;
-      if (!u.activeDragonId) u.activeDragonId = newDragon.id;
-    }
-
-    granted = true;
-    return u;
-  });
+  finalizeRecordBeforeSave(current);
+  db[key] = current;
+  saveDB(db);
 
   return { granted, dragon: betaDragon };
 }
 
 function enableTesterMode(userId) {
   const betaResult = grantBetaTesterDragonOnce(userId);
-  let resultUser = null;
-  updateUser(userId, (u) => {
-    const backup =
-      u.testerMode && u.testerBackup ? u.testerBackup : createSnapshotForBackup(u);
-    const roster = buildTesterDragonsRoster(u.dragons || []);
-    const next = {
-      ...u,
-      testerMode: true,
-      testerBackup: backup,
-      coins: TESTER_INFINITE_AMOUNT,
-      dust: TESTER_INFINITE_AMOUNT,
-      eventCoins: TESTER_INFINITE_AMOUNT,
-      playerLevel: MAX_PLAYER_LEVEL,
-      playerXp: 0,
-      dragons: roster,
-      activeDragonId: roster[0]?.id || null,
-      team: roster.slice(0, 3).map((d) => d.id),
-      nextDragonId: roster.length + 1,
-    };
-    resultUser = next;
-    return next;
+  const db = loadDB();
+  const key = String(userId);
+  const current = normalizeUserRecord(db[key], db, key);
+
+  const roster = buildTesterDragonsRoster(current.testerProfile?.dragons || []);
+  current.testerMode = true;
+  current.testerProfile = createZeroSandboxState({
+    ...(current.testerProfile || {}),
+    coins: TESTER_INFINITE_AMOUNT,
+    dust: TESTER_INFINITE_AMOUNT,
+    eventCoins: TESTER_INFINITE_AMOUNT,
+    playerLevel: MAX_PLAYER_LEVEL,
+    playerXp: 0,
+    dragons: roster,
+    activeDragonId: roster[0]?.id || null,
+    team: roster.slice(0, 3).map((d) => d.id),
+    talismans: {
+      common: TESTER_INFINITE_AMOUNT,
+      rare: TESTER_INFINITE_AMOUNT,
+      epic: TESTER_INFINITE_AMOUNT,
+      master: TESTER_INFINITE_AMOUNT,
+      exotic: TESTER_INFINITE_AMOUNT,
+    },
   });
+
+  finalizeRecordBeforeSave(current);
+  db[key] = current;
+  saveDB(db);
+
   return {
-    user: resultUser || getUser(userId),
+    user: wrapEffectiveUser(normalizeUserRecord(db[key], db, key)),
     betaGranted: betaResult.granted,
     betaDragon: betaResult.dragon,
   };
@@ -554,25 +742,19 @@ function disableTesterMode(userId) {
   const key = String(userId);
   const current = normalizeUserRecord(db[key], db, key);
 
-  if (!current.testerMode && !current.testerBackup) {
-    return { restored: false, user: current };
+  if (!current.testerMode) {
+    return { restored: false, user: wrapEffectiveUser(current) };
   }
 
-  const backup = current.testerBackup || {};
-  const restoredRaw = {
-    ...backup,
-    userCode: current.userCode,
-    ban: current.ban,
-    betaDragonClaimed:
-      current.betaDragonClaimed || Boolean(backup.betaDragonClaimed),
-    testerMode: false,
-    testerBackup: null,
-  };
-
-  db[key] = normalizeUserRecord(restoredRaw, db, key);
+  current.testerMode = false;
+  finalizeRecordBeforeSave(current);
+  db[key] = current;
   saveDB(db);
 
-  return { restored: true, user: normalizeUserRecord(db[key], db, key) };
+  return {
+    restored: true,
+    user: wrapEffectiveUser(normalizeUserRecord(db[key], db, key)),
+  };
 }
 
 function getRankInfo(points) {
@@ -583,14 +765,23 @@ function getRankInfo(points) {
   return RANK_TIERS[RANK_TIERS.length - 1];
 }
 
-function getUserLeaderboardPosition(userId) {
+function getMainLeaderboardEntries() {
   const db = loadDB();
-  const entries = Object.entries(db).map(([id, raw]) => ({
-    id,
-    points: Math.max(0, Number(raw?.points || 0)),
-    dp: Math.max(0, Number(raw?.totalDragonPower || 0)),
-  }));
+  return Object.entries(db).map(([id, raw]) => {
+    const normalized = normalizeUserRecord(raw, db, id);
+    return {
+      id,
+      discordId: id,
+      userCode: normalized.userCode,
+      points: Math.max(0, Number(normalized.points || 0)),
+      dp: Math.max(0, Number(normalized.totalDragonPower || 0)),
+      totalDragonPower: Math.max(0, Number(normalized.totalDragonPower || 0)),
+    };
+  });
+}
 
+function getUserLeaderboardPosition(userId) {
+  const entries = getMainLeaderboardEntries();
   entries.sort((a, b) => {
     if (b.points !== a.points) return b.points - a.points;
     return b.dp - a.dp;
@@ -604,20 +795,26 @@ function getUser(userId) {
   const db = loadDB();
   const key = String(userId);
   const normalized = normalizeUserRecord(db[key], db, key);
+  finalizeRecordBeforeSave(normalized);
   db[key] = normalized;
   saveDB(db);
-  return normalizeUserRecord(db[key], db, key);
+  return wrapEffectiveUser(normalizeUserRecord(db[key], db, key));
 }
 
 function updateUser(userId, updater) {
   const db = loadDB();
   const key = String(userId);
   const current = normalizeUserRecord(db[key], db, key);
+  const effectiveView = wrapEffectiveUser(current);
   const next =
-    typeof updater === 'function' ? updater(current) : { ...current, ...updater };
-  db[key] = normalizeUserRecord(next, db, key);
+    typeof updater === 'function' ? updater(effectiveView) : { ...effectiveView, ...updater };
+  const targetToSave =
+    next && typeof next === 'object' && next.userCode ? next : current;
+  const cleanRecord = normalizeUserRecord(targetToSave, db, key);
+  finalizeRecordBeforeSave(cleanRecord);
+  db[key] = cleanRecord;
   saveDB(db);
-  return normalizeUserRecord(db[key], db, key);
+  return wrapEffectiveUser(normalizeUserRecord(db[key], db, key));
 }
 
 function findUserByUserCode(userCode) {
@@ -629,13 +826,18 @@ function findUserByUserCode(userCode) {
 
   for (const [discordId, rawRecord] of Object.entries(db)) {
     const normalized = normalizeUserRecord(rawRecord, db, discordId);
+    finalizeRecordBeforeSave(normalized);
     if (JSON.stringify(rawRecord) !== JSON.stringify(normalized)) {
       db[discordId] = normalized;
       changed = true;
     }
     if (String(normalized.userCode) === cleanCode) {
       if (changed) saveDB(db);
-      return { discordId, userCode: normalized.userCode, user: normalized };
+      return {
+        discordId,
+        userCode: normalized.userCode,
+        user: wrapEffectiveUser(normalized),
+      };
     }
   }
 
@@ -721,7 +923,6 @@ function addDragonToUser(userId, species, baseStats, isShiny = false, options = 
   return { dragon: createdDragon, isFirstTime, coinReward };
 }
 
-// Semi-hard player XP curve
 function getRequiredPlayerXp(level) {
   const lvl = Math.max(1, Math.min(MAX_PLAYER_LEVEL, Number(level || 1)));
   return Math.floor(250 * Math.pow(1.35, lvl - 1));
@@ -915,7 +1116,12 @@ function adjustUserPoints(userId, delta) {
 }
 
 function getAllUsersMap() {
-  return loadDB();
+  const db = loadDB();
+  const cleanMap = {};
+  for (const [id, raw] of Object.entries(db)) {
+    cleanMap[id] = normalizeUserRecord(raw, db, id);
+  }
+  return cleanMap;
 }
 
 module.exports = {
@@ -946,6 +1152,7 @@ module.exports = {
   computeTotalDragonPowerRaw,
   formatDragonPower,
   getRankInfo,
+  getMainLeaderboardEntries,
   getUserLeaderboardPosition,
   getRequiredPlayerXp,
   rollSingleLevelUpReward,
