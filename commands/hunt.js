@@ -52,16 +52,9 @@ function getEntityEmojiUrl(entity) {
   if (typeof entity.imageUrl === 'string' && entity.imageUrl.trim()) return entity.imageUrl.trim();
   if (typeof entity.image === 'string' && entity.image.trim()) return entity.image.trim();
   const match = String(entity.icon || '').match(/^<(a)?:\w+:(\d+)>$/);
-  return match ? `https://cdn.discordapp.com/emojis/${match[2]}.${match[1] ? 'gif' : 'png'}?size=512` : null;
-}
-
-function buildTalismanSummary(talismans) {
-  const t = talismans || {};
-  return (
-    `${TALISMANS.common.icon}: ${t.common || 0} ${TALISMANS.master.icon}: ${t.master || 0}\n` +
-    `${TALISMANS.rare.icon}: ${t.rare || 0} ${TALISMANS.exotic.icon}: ${t.exotic || 0}\n` +
-    `${TALISMANS.epic.icon}: ${t.epic || 0}`
-  );
+  return match
+    ? `https://cdn.discordapp.com/emojis/${match[2]}.${match[1] ? 'gif' : 'png'}?size=512`
+    : null;
 }
 
 function buildTalismanButtons(userTalismans) {
@@ -181,9 +174,7 @@ module.exports = {
           .setColor(rarityInfo.color)
           .setTitle('A wild Dragon Appears!! 😱')
           .setDescription(
-            `You Spotted **${displayWildName}** Use Talisman to seal the dragon.\n\n` +
-              `=====TALISMAN======\n` +
-              `${buildTalismanSummary(currentUser.talismans)}`
+            `You Spotted ${dragon.icon} **${displayWildName}** Use Talisman to seal the dragon.`
           );
 
         const dragonImageUrl = getEntityEmojiUrl(dragon);
