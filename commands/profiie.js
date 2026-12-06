@@ -38,6 +38,14 @@ module.exports = {
       ? String(data.userCode)
       : '0000000';
 
+    const modeTags = [];
+    if (data.testerMode) modeTags.push('🧪 **Beta Mode**');
+    if (data.devsMode) modeTags.push('🛠️ **Devs Mode**');
+    const idLine =
+      modeTags.length > 0
+        ? `**User ID:** \`${userCode}\` • ${modeTags.join(' • ')}`
+        : `**User ID:** \`${userCode}\``;
+
     const points = Number(data.points || 0);
     const rankInfo = getRankInfo(points);
     const leaderboardPos = getUserLeaderboardPosition(targetUser.id);
@@ -69,7 +77,7 @@ module.exports = {
 
     const embed = new EmbedBuilder()
       .setColor(0x2b2d31)
-      .setDescription(`**User ID:** \`${userCode}\``)
+      .setDescription(idLine)
       .setThumbnail(targetUser.displayAvatarURL({ size: 512 }))
       .addFields(
         {
