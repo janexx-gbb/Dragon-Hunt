@@ -260,7 +260,8 @@ module.exports = {
             talisman.luckBoost,
             hitExoticPity,
             0,
-            isLunar
+            isLunar,
+            dragon.customStats || null
           );
 
           const { dragon: savedDragon, isFirstTime, coinReward } = addDragonToUser(
@@ -275,6 +276,9 @@ module.exports = {
             if (target) {
               target.shiny = Boolean(isShiny || target.shiny);
               target.lunar = Boolean(isLunar);
+              if (dragon.customStats) {
+                target.customStats = dragon.customStats;
+              }
               if (dragon.animeTag || dragon.animeEvent) {
                 target.animeTag = true;
                 target.animeEvent = true;
@@ -285,6 +289,9 @@ module.exports = {
 
           savedDragon.shiny = Boolean(isShiny || savedDragon.shiny);
           savedDragon.lunar = Boolean(isLunar);
+          if (dragon.customStats) {
+            savedDragon.customStats = dragon.customStats;
+          }
           if (dragon.animeTag || dragon.animeEvent) {
             savedDragon.animeTag = true;
             savedDragon.animeEvent = true;
