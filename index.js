@@ -276,10 +276,18 @@ function advanceHatchingEggsOnEncounter(userId) {
           shiny: false,
           lunar: false,
           betaBadge: false,
+          customStats: species.customStats || null,
           rebirths: 0,
           level: 1,
           xp: 0,
-          baseStats: rollDragonStats(species.rarity, 1, false),
+          baseStats: rollDragonStats(
+            species.rarity,
+            1,
+            false,
+            0,
+            false,
+            species.customStats || null
+          ),
           basePower: randInt(1197, 23813),
           caughtAt: new Date().toLocaleString('en-US', {
             year: 'numeric',
