@@ -404,7 +404,7 @@ function createZeroSandboxState(opts = {}) {
 
 function buildSnapshotFromSource(src = {}) {
   return {
-    coins: Number.isFinite(Number(src.coins)) ? Math.max(0, Number(src.coins)) : 200,
+    coins: Number.isFinite(Number(src.coins)) ? Math.max(0, Number(src.coins)) : 0,
     dust: Number.isFinite(Number(src.dust)) ? Math.max(0, Number(src.dust)) : 0,
     eventCoins: Number.isFinite(Number(src.eventCoins)) ? Math.max(0, Number(src.eventCoins)) : 0,
     bracelets:
@@ -445,7 +445,7 @@ function buildSnapshotFromSource(src = {}) {
 function hasMeaningfulProgress(snap) {
   if (!snap || typeof snap !== 'object') return false;
   return (
-    Number(snap.coins || 0) !== 200 ||
+    Number(snap.coins || 0) > 0 ||
     Number(snap.dust || 0) > 0 ||
     Number(snap.eventCoins || 0) > 0 ||
     Number(snap.points || 0) > 0 ||
@@ -526,7 +526,7 @@ function normalizeUserRecord(raw = {}, existingDb = null, userId = null) {
     }
     mainSource = buildSnapshotFromSource(mainBackup);
   } else if (mainBackup) {
-    // When neither testerMode nor devsMode is active, keep mainBackup synced with current main state
+    // Kapag nasa Main, i-save/i-sync ang mainBackup sa current mainSource nang hindi pinapalitan ng dev/tester data
     mainBackup = buildSnapshotFromSource(mainSource);
   }
 
@@ -580,7 +580,7 @@ function normalizeUserRecord(raw = {}, existingDb = null, userId = null) {
     testerProfile: testerState,
     mainBackup: mainBackup || buildSnapshotFromSource(mainState),
     betaDragonClaimed: Boolean(u.betaDragonClaimed),
-    // Root fields always reflect MAIN account only (never dev or tester)
+    // Root fields palaging naka-reflect sa MAIN account data
     coins: mainState.coins,
     dust: mainState.dust,
     eventCoins: mainState.eventCoins,
@@ -698,7 +698,10 @@ function enableTesterMode(userId) {
   const key = String(userId);
   const current = normalizeUserRecord(db[key], db, key);
 
-  if (!current.mainBackup) {
+  // I-save muna ang kasalukuyang Main data bago pumasok sa Tester Mode
+  if (!current.devsMode && !current.testerMode) {
+    current.mainBackup = buildSnapshotFromSource(current);
+  } else if (!current.mainBackup) {
     current.mainBackup = buildSnapshotFromSource(current);
   }
 
@@ -816,7 +819,7 @@ function updateUser(userId, updater) {
   const targetToSave =
     next && typeof next === 'object' && next.userCode ? next : current;
 
-  // If devsMode or testerMode was just turned OFF inside updater, restore mainBackup cleanly
+  // Kapag lumabas sa devsMode o testerMode, i-restore ang naka-save na mainBackup
   if ((wasDevs && !targetToSave.devsMode) || (wasTester && !targetToSave.testerMode)) {
     const restoredMain = buildSnapshotFromSource(targetToSave.mainBackup || {});
     Object.assign(targetToSave, restoredMain);
