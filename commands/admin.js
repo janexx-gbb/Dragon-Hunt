@@ -1,3 +1,5 @@
+const fs = require('fs');
+const path = require('path');
 const {
   ActionRowBuilder,
   ButtonBuilder,
@@ -60,6 +62,59 @@ function isAuthorizedAdmin(message) {
   return String(message.author.id) === OWNER_ID;
 }
 
+function formatBytes(bytes) {
+  const b = Math.max(0, Number(bytes || 0));
+  if (b < 1024) return `${b} B`;
+  const kb = b / 1024;
+  if (kb < 1024) return `${kb.toFixed(1)} KB`;
+  const mb = kb / 1024;
+  if (mb < 1024) return `${mb.toFixed(2)} MB`;
+  return `${(mb / 1024).toFixed(2)} GB`;
+}
+
+function getFileSizeSafe(filePath) {
+  try {
+    if (!fs.existsSync(filePath)) return 0;
+    return fs.statSync(filePath).size;
+  } catch {
+    return 0;
+  }
+}
+
+function getDirectorySizeSafe(dirPath, skipNames = new Set(['node_modules', '.git'])) {
+  let total = 0;
+  try {
+    if (!fs.existsSync(dirPath)) return 0;
+    const entries = fs.readdirSync(dirPath, { withFileTypes: true });
+    for (const entry of entries) {
+      if (skipNames.has(entry.name)) continue;
+      const fullPath = path.join(dirPath, entry.name);
+      if (entry.isDirectory()) {
+        total += getDirectorySizeSafe(fullPath, skipNames);
+      } else if (entry.isFile()) {
+        total += fs.statSync(fullPath).size;
+      }
+    }
+  } catch {
+    // ignore permission/read errors
+  }
+  return total;
+}
+
+function formatUptime(seconds) {
+  const s = Math.max(0, Math.floor(Number(seconds || 0)));
+  const days = Math.floor(s / 86400);
+  const hours = Math.floor((s % 86400) / 3600);
+  const mins = Math.floor((s % 3600) / 60);
+  const secs = s % 60;
+  const parts = [];
+  if (days > 0) parts.push(`${days}d`);
+  if (hours > 0) parts.push(`${hours}h`);
+  if (mins > 0) parts.push(`${mins}m`);
+  parts.push(`${secs}s`);
+  return parts.join(' ');
+}
+
 function parseDurationMs(raw) {
   if (!raw) return null;
   const token = String(raw).trim().toLowerCase();
@@ -83,8 +138,8 @@ function parseDurationMs(raw) {
     hr: 60 * 60 * 1000,
     d: 24 * 60 * 60 * 1000,
     day: 24 * 60 * 60 * 1000,
-    w: 7 * 24 * 24 * 60 * 60 * 1000,
-    wk: 7 * 24 * 24 * 60 * 60 * 1000,
+    w: 7 * 24 * 60 * 60 * 1000,
+    wk: 7 * 24 * 60 * 60 * 1000,
   };
 
   const ms = amount * multipliers[unit];
@@ -292,7 +347,7 @@ module.exports = {
   name: 'admin',
   aliases: ['adm', 'mod'],
   description:
-    'Bot owner commands for managing players, dragons, economy, points, bans, tester mode, events, and maintenance',
+    'Bot owner commands for managing players, dragons, economy, points, bans, tester mode, events, cache, and maintenance',
   async execute(message, args) {
     if (!isAuthorizedAdmin(message)) {
       return message.reply('❌ Only the bot owner can use this command.');
@@ -309,6 +364,8 @@ module.exports = {
         .setTitle('🛠️ OWNER ADMIN COMMANDS')
         .setDescription(
           `**Bot Status:** ${statusBadge}\n\n` +
+            '• `.admin status` (`ram` / `rom`) — View RAM, ROM/disk storage, cache & uptime\n' +
+            '• `.admin clearcache` (`cc`) — Clear Discord RAM cache\n' +
             '• `.admin givedragon` — View the list of Dragons and their IDs\n' +
             '• `.admin givedragon <user|7-digit-id> <dragon-id> [shiny] [lunar]` — Give a dragon to a player\n' +
             '• `.admin givecoins <user|7-digit-id> <amount>` — Add or deduct Dragon Coins\n' +
@@ -327,6 +384,87 @@ module.exports = {
             '• `.admin wiped confirm` — Wipe all user records from `players.json`'
         );
       return message.reply({ embeds: [helpEmbed] });
+    }
+
+    // .admin status / ram / rom
+    if (['status', 'ram', 'rom', 'stats'].includes(sub)) {
+      const mem = process.memoryUsage();
+      const rootDir = path.join(__dirname, '..');
+      const playersFile = path.join(rootDir, 'data', 'players.json');
+      const settingsFile = path.join(rootDir, 'data', 'bot_settings.json');
+
+      const playersBytes = getFileSizeSafe(playersFile);
+      const settingsBytes = getFileSizeSafe(settingsFile);
+      const codeAndDataBytes = getDirectorySizeSafe(rootDir);
+
+      let cachedMessages = 0;
+      for (const ch of message.client.channels.cache.values()) {
+        if (ch?.messages?.cache) cachedMessages += ch.messages.cache.size;
+      }
+
+      const statusEmbed = new EmbedBuilder()
+        .setColor(0x5865f2)
+        .setTitle('📊 BOT RAM & ROM / STORAGE STATUS')
+        .addFields(
+          {
+            name: '🧠 RAM (Memory)',
+            value:
+              `• **Process RSS:** \`${formatBytes(mem.rss)}\`\n` +
+              `• **Heap Used:** \`${formatBytes(mem.heapUsed)}\` / \`${formatBytes(mem.heapTotal)}\`\n` +
+              `• **External:** \`${formatBytes(mem.external)}\``,
+            inline: true,
+          },
+          {
+            name: '💾 ROM / Disk (Code & Data)',
+            value:
+              `• **players.json:** \`${formatBytes(playersBytes)}\`\n` +
+              `• **bot_settings.json:** \`${formatBytes(settingsBytes)}\`\n` +
+              `• **Project (excl. node_modules):** \`${formatBytes(codeAndDataBytes)}\``,
+            inline: true,
+          },
+          {
+            name: '🗂️ Discord Cache & Uptime',
+            value:
+              `• **Users Cached:** \`${message.client.users.cache.size}\`\n` +
+              `• **Channels Cached:** \`${message.client.channels.cache.size}\`\n` +
+              `• **Messages Cached:** \`${cachedMessages}\`\n` +
+              `• **Uptime:** \`${formatUptime(process.uptime())}\``,
+            inline: false,
+          }
+        )
+        .setFooter({ text: 'Tip: Check Wispbyte panel for container-wide RAM/Disk limits.' });
+
+      return message.reply({ embeds: [statusEmbed] });
+    }
+
+    // .admin clearcache / cc
+    if (sub === 'clearcache' || sub === 'cc') {
+      const beforeRss = process.memoryUsage().rss;
+
+      for (const channel of message.client.channels.cache.values()) {
+        if (channel?.messages?.cache) {
+          channel.messages.cache.clear();
+        }
+      }
+
+      for (const guild of message.client.guilds.cache.values()) {
+        guild.members.cache.sweep(
+          (m) => m.id !== message.client.user.id && m.id !== guild.ownerId
+        );
+      }
+
+      message.client.users.cache.sweep(
+        (u) => u.id !== message.client.user.id && u.id !== message.author.id
+      );
+
+      if (global.gc) {
+        global.gc();
+      }
+
+      const afterRss = process.memoryUsage().rss;
+      return message.reply(
+        `🧹 **Cache Cleared!** RAM (RSS): **${formatBytes(beforeRss)}** → **${formatBytes(afterRss)}**`
+      );
     }
 
     // .admin event setduration / addduration / enable / disable
