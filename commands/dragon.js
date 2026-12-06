@@ -10,6 +10,7 @@ const {
 const { getUser, updateUser, REBIRTH_ICON } = require('../utils/database');
 const {
   RARITIES,
+  MAX_SPD_STAT,
   getScaledStats,
   getDragonTpsPercentage,
   getXpRequiredForLevel,
@@ -83,6 +84,10 @@ function buildProfileEmbed(dragon) {
 function buildStatsEmbed(dragon) {
   const rarityInfo = RARITIES[dragon.rarity] || RARITIES.COMMON;
   const scaled = getScaledStats(dragon);
+  const lockedSpd = Math.min(
+    MAX_SPD_STAT || 31,
+    Math.max(1, Math.round(Number(dragon?.baseStats?.spd ?? scaled.spd ?? 1)))
+  );
   const tpsPct = getDragonTpsPercentage(dragon);
   const displayName = formatDragonDisplayName(dragon);
 
@@ -94,7 +99,7 @@ function buildStatsEmbed(dragon) {
         `**HP:** ${scaled.hp}\n` +
         `**ATK:** ${scaled.atk}\n` +
         `**DEF:** ${scaled.def}\n` +
-        `**SPD:** ${scaled.spd}\n` +
+        `**SPD:** ${lockedSpd}\n` +
         `**TPS:** ${tpsPct}%`
     );
 
@@ -344,7 +349,6 @@ module.exports = {
         return;
       }
 
-      // Step 1: Select food type -> stay in feed mode and show quantity options (1 to 100)
       if (interaction.customId.startsWith('select_food_')) {
         const foodKey = interaction.customId.replace('select_food_', '');
         const food = FOODS[foodKey];
@@ -366,7 +370,6 @@ module.exports = {
         return;
       }
 
-      // Step 2A: Quick quantity feed (x1, x5, x10, Max up to 100) -> STAY in feed menu!
       if (interaction.customId.startsWith('feedqty_')) {
         const parts = interaction.customId.split('_');
         const qty = Number(parts.pop());
@@ -394,7 +397,6 @@ module.exports = {
         return;
       }
 
-      // Step 2B: Custom Quantity Modal (1 - 100)
       if (interaction.customId.startsWith('feedcustom_')) {
         const foodKey = interaction.customId.replace('feedcustom_', '');
         const food = FOODS[foodKey];
