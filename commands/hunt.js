@@ -166,7 +166,7 @@ module.exports = {
         // 3. WILD DRAGON APPEARS
         const currentUser = getUser(userId);
         const includeEvent = isEventRunning();
-        const dragon = rollDragonEncounter(includeEvent, Date.now());
+        const dragon = rollDragonEncounter(includeEvent, Date.now(), currentUser);
         const rarityInfo = RARITIES[dragon.rarity] || RARITIES.COMMON;
         const displayWildName = formatDragonDisplayName(dragon);
 
