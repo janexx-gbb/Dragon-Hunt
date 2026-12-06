@@ -5,6 +5,7 @@ const {
   Client,
   Collection,
   GatewayIntentBits,
+  Options,
   EmbedBuilder,
   ActionRowBuilder,
   ButtonBuilder,
@@ -110,6 +111,28 @@ const client = new Client({
     GatewayIntentBits.GuildMessages,
     GatewayIntentBits.MessageContent,
   ],
+  makeCache: Options.cacheWithLimits({
+    ...Options.DefaultMakeCacheSettings,
+    MessageManager: 10,
+    GuildMemberManager: 25,
+    UserManager: 50,
+    PresenceManager: 0,
+    ReactionManager: 0,
+    VoiceStateManager: 0,
+    GuildEmojiManager: 0,
+    ThreadManager: 0,
+  }),
+  sweepers: {
+    ...Options.DefaultSweeperSettings,
+    messages: {
+      interval: 300,
+      lifetime: 600,
+    },
+    users: {
+      interval: 600,
+      filter: () => (user) => user.id !== user.client.user.id,
+    },
+  },
 });
 
 client.commands = new Collection();
