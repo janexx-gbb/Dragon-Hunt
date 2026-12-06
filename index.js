@@ -28,6 +28,7 @@ const {
   canManageGuildCommands,
   isCommandAllowedInGuildChannel,
 } = require('./utils/guild_controls');
+const { handleDevReleaseCommands } = require('./commands/admin');
 
 const OWNER_ID = '577718126611791872';
 const STRICT_INTERACTION_MSG = 'You are not interacting this command';
@@ -35,6 +36,17 @@ const GLOBAL_COMMAND_COOLDOWN_MS = 5000;
 const TESTER_HUNT_SECONDS = 2;
 const NORMAL_HUNT_SECONDS = 6;
 const PREFIX = '.';
+
+const DEV_RELEASE_COMMANDS = new Set([
+  'devsmode',
+  'devreleasebeta',
+  'devrb',
+  'devreleasemain',
+  'devrm',
+  'devadddragon',
+  'devaddrarity',
+  'devlistunreleased',
+]);
 
 const COMMAND_SHORTCUTS = {
   // Hunting & Dragons
@@ -353,7 +365,7 @@ function levenshteinDistance(a = '', b = '') {
 }
 
 function getAllRegisteredCommandTriggers() {
-  const triggers = new Set(['ping', 'botinfo']);
+  const triggers = new Set(['ping', 'botinfo', ...DEV_RELEASE_COMMANDS]);
   for (const [shortcut, target] of Object.entries(COMMAND_SHORTCUTS)) {
     if (client.commands.has(target)) {
       triggers.add(shortcut);
@@ -567,6 +579,11 @@ client.on('messageCreate', async (message) => {
   const args = message.content.slice(PREFIX.length).trim().split(/ +/);
   const rawCommandName = args.shift()?.toLowerCase();
   if (!rawCommandName) return;
+
+  if (DEV_RELEASE_COMMANDS.has(rawCommandName)) {
+    await handleDevReleaseCommands(message, rawCommandName, args, client);
+    return;
+  }
 
   const commandName = COMMAND_SHORTCUTS[rawCommandName] || rawCommandName;
 
