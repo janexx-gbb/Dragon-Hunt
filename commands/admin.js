@@ -7,6 +7,8 @@ const {
   EmbedBuilder,
 } = require('discord.js');
 const {
+  loadDB,
+  saveDB,
   getUser,
   updateUser,
   findUserByUserCode,
@@ -887,6 +889,101 @@ module.exports = {
       return handleDevReleaseCommands(message, sub, args.slice(1), client || message.client);
     }
 
+    // .admin account reset @user
+    if (sub === 'account' && String(args?.[1] || '').toLowerCase() === 'reset') {
+      const target = await resolveTargetPlayer(message, args[2]);
+      if (!target) {
+        return message.reply('❌ Usage: `.admin account reset <@user|username|7-digit-id>`');
+      }
+
+      const targetRecord = target.user;
+      const confirmId = `acc_reset_confirm_${message.author.id}_${target.discordId}_${Date.now()}`;
+      const cancelId = `acc_reset_cancel_${message.author.id}_${target.discordId}_${Date.now()}`;
+
+      const warningEmbed = new EmbedBuilder()
+        .setColor(0xe74c3c)
+        .setTitle('⚠️ Confirm Account Reset')
+        .setDescription(
+          `Are you sure you want to reset **${target.displayName}** (\`${target.discordId}\`)?\n\n` +
+            `• **Current Coins:** ${Number(targetRecord.coins || 0).toLocaleString()}\n` +
+            `• **Current Shards:** ${Number(targetRecord.dust || 0).toLocaleString()}\n` +
+            `• **Current Dragons:** ${Array.isArray(targetRecord.dragons) ? targetRecord.dragons.length : 0}\n` +
+            `• **Current Rank Points:** ${Number(targetRecord.points || 0).toLocaleString()}\n\n` +
+            `Click **Confirm Reset** to wipe their save data or **Cancel** to abort.`
+        );
+
+      const row = new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId(confirmId)
+          .setLabel('Confirm Reset')
+          .setStyle(ButtonStyle.Danger),
+        new ButtonBuilder()
+          .setCustomId(cancelId)
+          .setLabel('Cancel')
+          .setStyle(ButtonStyle.Secondary)
+      );
+
+      const promptMsg = await message.reply({
+        embeds: [warningEmbed],
+        components: [row],
+      });
+
+      const collector = promptMsg.createMessageComponentCollector({
+        filter: (i) => i.user.id === message.author.id,
+        time: 30000,
+        max: 1,
+      });
+
+      collector.on('collect', async (btn) => {
+        if (btn.customId === cancelId) {
+          const cancelledEmbed = new EmbedBuilder()
+            .setColor(0x95a5a6)
+            .setTitle('❌ Account Reset Cancelled')
+            .setDescription(`No changes were made to **${target.displayName}**'s account.`);
+
+          return btn.update({
+            embeds: [cancelledEmbed],
+            components: [],
+          });
+        }
+
+        if (btn.customId === confirmId) {
+          const db = loadDB();
+          const preservedCode = db[target.discordId]?.userCode || targetRecord.userCode;
+          delete db[target.discordId];
+          saveDB(db);
+
+          const freshUser = getUser(target.discordId);
+          const updatedDb = loadDB();
+          if (updatedDb[target.discordId] && preservedCode) {
+            updatedDb[target.discordId].userCode = preservedCode;
+            saveDB(updatedDb);
+          }
+
+          const doneEmbed = new EmbedBuilder()
+            .setColor(0x2ecc71)
+            .setTitle('✅ Account Reset Complete')
+            .setDescription(
+              `**${target.displayName}** (\`${target.discordId}\`) has been reset to a fresh account.\n` +
+                `• **User ID Code:** \`${freshUser.userCode}\``
+            );
+
+          return btn.update({
+            embeds: [doneEmbed],
+            components: [],
+          });
+        }
+      });
+
+      collector.on('end', (_, reason) => {
+        if (reason === 'time') {
+          promptMsg.edit({ components: [] }).catch(() => {});
+        }
+      });
+
+      return;
+    }
+
     if (!sub) {
       const maint = getBotMaintenance();
       const rel = getReleaseStageInfo();
@@ -915,6 +1012,7 @@ module.exports = {
             '• `.admin unban <user|7-digit-id>` — Remove a player\'s bot ban\n' +
             '• `.admin add testermode <user|7-digit-id>` — Enable Tester Mode + grant Beta Dragon once\n' +
             '• `.admin remove testermode <user|7-digit-id>` — Disable Tester Mode and restore original user data\n' +
+            '• `.admin account reset <user|7-digit-id>` — Reset a player\'s account data (Confirm/Cancel)\n' +
             `• \`.admin event setduration <duration>\` — Set event duration from now (default cycle: \`${EVENT_DURATION_DAYS}d\`)\n` +
             '• `.admin event addduration <duration>` — Add extra duration to active event\n' +
             '• `.admin event enable` / `.admin event disable` — Toggle event active state\n' +
