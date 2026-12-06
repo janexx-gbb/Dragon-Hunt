@@ -4,6 +4,7 @@ const path = require('path');
 const unreleasedPath = path.join(__dirname, 'unreleased_content.json');
 const settingsPath = path.join(__dirname, 'bot_settings.json');
 const OWNER_ID = '577718126611791872';
+const MAX_SPD_STAT = 31;
 
 const BASE_RARITIES = {
   COMMON: {
@@ -81,7 +82,7 @@ const BASE_RARITIES = {
       hp: { min: 1300, max: 3000 },
       atk: { min: 210, max: 540 },
       def: { min: 60, max: 92 },
-      spd: { min: 2, max: 60 },
+      spd: { min: 1, max: MAX_SPD_STAT },
     },
   },
   EVENT: {
@@ -94,7 +95,7 @@ const BASE_RARITIES = {
       hp: { min: 600, max: 1450 },
       atk: { min: 100, max: 250 },
       def: { min: 28, max: 45 },
-      spd: { min: 1, max: 40 },
+      spd: { min: 1, max: MAX_SPD_STAT },
     },
   },
 };
@@ -224,11 +225,17 @@ const BASE_DRAGONS = [
 
 const DRAGONS = [...BASE_DRAGONS];
 
-function normalizeSingleRange(rangeObj, fallbackMin, fallbackMax) {
+function normalizeSingleRange(rangeObj, fallbackMin, fallbackMax, statKey = '') {
   const minVal = Number(rangeObj?.min);
   const maxVal = Number(rangeObj?.max);
-  const lo = Number.isFinite(minVal) ? Math.max(1, Math.round(minVal)) : fallbackMin;
-  const hi = Number.isFinite(maxVal) ? Math.max(lo, Math.round(maxVal)) : Math.max(lo, fallbackMax);
+  let lo = Number.isFinite(minVal) ? Math.max(1, Math.round(minVal)) : fallbackMin;
+  let hi = Number.isFinite(maxVal) ? Math.max(lo, Math.round(maxVal)) : Math.max(lo, fallbackMax);
+
+  if (String(statKey).toLowerCase() === 'spd') {
+    lo = Math.max(1, Math.min(MAX_SPD_STAT, lo));
+    hi = Math.max(lo, Math.min(MAX_SPD_STAT, hi));
+  }
+
   return { min: lo, max: hi };
 }
 
@@ -239,7 +246,7 @@ function normalizeCustomStats(customStats, fallbackRanges) {
     const incoming = customStats[statKey];
     if (incoming && typeof incoming === 'object') {
       const fb = fallbackRanges?.[statKey] || { min: 10, max: 100 };
-      out[statKey] = normalizeSingleRange(incoming, fb.min, fb.max);
+      out[statKey] = normalizeSingleRange(incoming, fb.min, fb.max, statKey);
     }
   }
   return Object.keys(out).length > 0 ? out : null;
@@ -289,10 +296,10 @@ function reloadDynamicContent() {
       baseShinyChancePct: Number(rObj.baseShinyChancePct ?? 0.2),
       unreleased: true,
       stats: {
-        hp: normalizeSingleRange(rObj.stats?.hp, 500, 1200),
-        atk: normalizeSingleRange(rObj.stats?.atk, 100, 250),
-        def: normalizeSingleRange(rObj.stats?.def, 25, 50),
-        spd: normalizeSingleRange(rObj.stats?.spd, 1, 35),
+        hp: normalizeSingleRange(rObj.stats?.hp, 500, 1200, 'hp'),
+        atk: normalizeSingleRange(rObj.stats?.atk, 100, 250, 'atk'),
+        def: normalizeSingleRange(rObj.stats?.def, 25, 50, 'def'),
+        spd: normalizeSingleRange(rObj.stats?.spd, 1, MAX_SPD_STAT, 'spd'),
       },
     };
   }
@@ -383,25 +390,50 @@ function getDragonStatRanges(rarityKey, dragonOrCustomStats = null) {
       : null;
 
   if (!rawCustom || typeof rawCustom !== 'object') {
-    return baseRanges;
+    return {
+      hp: normalizeSingleRange(baseRanges.hp, 100, 500, 'hp'),
+      atk: normalizeSingleRange(baseRanges.atk, 50, 105, 'atk'),
+      def: normalizeSingleRange(baseRanges.def, 15, 50, 'def'),
+      spd: normalizeSingleRange(baseRanges.spd, 1, MAX_SPD_STAT, 'spd'),
+    };
   }
 
   return {
-    hp: rawCustom.hp ? normalizeSingleRange(rawCustom.hp, baseRanges.hp.min, baseRanges.hp.max) : baseRanges.hp,
-    atk: rawCustom.atk ? normalizeSingleRange(rawCustom.atk, baseRanges.atk.min, baseRanges.atk.max) : baseRanges.atk,
-    def: rawCustom.def ? normalizeSingleRange(rawCustom.def, baseRanges.def.min, baseRanges.def.max) : baseRanges.def,
-    spd: rawCustom.spd ? normalizeSingleRange(rawCustom.spd, baseRanges.spd.min, baseRanges.spd.max) : baseRanges.spd,
+    hp: rawCustom.hp
+      ? normalizeSingleRange(rawCustom.hp, baseRanges.hp.min, baseRanges.hp.max, 'hp')
+      : normalizeSingleRange(baseRanges.hp, 100, 500, 'hp'),
+    atk: rawCustom.atk
+      ? normalizeSingleRange(rawCustom.atk, baseRanges.atk.min, baseRanges.atk.max, 'atk')
+      : normalizeSingleRange(baseRanges.atk, 50, 105, 'atk'),
+    def: rawCustom.def
+      ? normalizeSingleRange(rawCustom.def, baseRanges.def.min, baseRanges.def.max, 'def')
+      : normalizeSingleRange(baseRanges.def, 15, 50, 'def'),
+    spd: rawCustom.spd
+      ? normalizeSingleRange(rawCustom.spd, baseRanges.spd.min, baseRanges.spd.max, 'spd')
+      : normalizeSingleRange(baseRanges.spd, 1, MAX_SPD_STAT, 'spd'),
   };
 }
 
-function getDragonMaxStatsPreview(rarityKey, dragonOrCustomStats = null, isLunar = false) {
+function getDragonMaxStatsPreview(rarityKey, dragonOrCustomStats = null, opts = false) {
+  const options =
+    typeof opts === 'boolean'
+      ? { lunar: opts, shiny: false }
+      : opts && typeof opts === 'object'
+        ? opts
+        : { lunar: false, shiny: false };
+
   const ranges = getDragonStatRanges(rarityKey, dragonOrCustomStats);
-  const mult = isLunar ? 1.15 : 1;
+  const lunarMult = options.lunar ? 1.15 : 1;
+  const shinyMult = options.shiny ? 1.2 : 1;
+  const totalMult = lunarMult * shinyMult;
+
+  const capSpd = (val) => Math.max(1, Math.min(MAX_SPD_STAT, Math.round(val)));
+
   return {
-    hp: Math.round(ranges.hp.max * mult),
-    atk: Math.round(ranges.atk.max * mult),
-    def: Math.round(ranges.def.max * mult),
-    spd: Math.round(ranges.spd.max * mult),
+    hp: Math.round(ranges.hp.max * totalMult),
+    atk: Math.round(ranges.atk.max * totalMult),
+    def: Math.round(ranges.def.max * totalMult),
+    spd: capSpd(ranges.spd.max * totalMult),
   };
 }
 
@@ -502,26 +534,33 @@ function rollDragonStats(
   const tpsRatio = Math.max(0.1, Math.min(1, tpsPct / 100));
   const lunarMult = isLunar ? 1.15 : 1;
 
-  function rollStat({ min, max }) {
+  function rollStat({ min, max }, isSpd = false) {
+    const capHi = isSpd ? Math.min(MAX_SPD_STAT, max) : max;
+    const capLo = isSpd ? Math.min(capHi, Math.max(1, min)) : Math.max(1, min);
+
     if (shouldForceMax) {
-      return Math.round(max * lunarMult);
+      const val = Math.round(capHi * lunarMult);
+      return isSpd ? Math.min(MAX_SPD_STAT, val) : val;
     }
-    const lo = Number(min ?? 1);
-    const hi = Number(max ?? lo);
-    if (hi <= lo) return Math.max(1, Math.round(lo * lunarMult));
+
+    if (capHi <= capLo) {
+      const val = Math.max(1, Math.round(capLo * lunarMult));
+      return isSpd ? Math.min(MAX_SPD_STAT, val) : val;
+    }
 
     const jitter = 1 + (Math.random() - 0.5) * 0.06;
     const effectiveRatio = Math.max(0.1, Math.min(1, tpsRatio * jitter));
-    const rawVal = lo + (hi - lo) * effectiveRatio;
-    const clamped = Math.max(lo, Math.min(hi - 1, Math.round(rawVal)));
-    return Math.max(1, Math.round(clamped * lunarMult));
+    const rawVal = capLo + (capHi - capLo) * effectiveRatio;
+    const clamped = Math.max(capLo, Math.min(capHi - 1, Math.round(rawVal)));
+    const finalVal = Math.max(1, Math.round(clamped * lunarMult));
+    return isSpd ? Math.min(MAX_SPD_STAT, finalVal) : finalVal;
   }
 
   return {
-    hp: rollStat(ranges.hp),
-    atk: rollStat(ranges.atk),
-    def: rollStat(ranges.def),
-    spd: rollStat(ranges.spd),
+    hp: rollStat(ranges.hp, false),
+    atk: rollStat(ranges.atk, false),
+    def: rollStat(ranges.def, false),
+    spd: rollStat(ranges.spd, true),
   };
 }
 
@@ -537,7 +576,10 @@ function getScaledStats(dragonInstance) {
     hp: Math.round(Number(base.hp || 100) * growthMultiplier * rebirthMultiplier),
     atk: Math.round(Number(base.atk || 50) * growthMultiplier * rebirthMultiplier),
     def: Math.round(Number(base.def || 20) * growthMultiplier * rebirthMultiplier),
-    spd: Math.round(Number(base.spd || 10) * rebirthMultiplier),
+    spd: Math.min(
+      MAX_SPD_STAT,
+      Math.max(1, Math.round(Number(base.spd || 10) * rebirthMultiplier))
+    ),
   };
 }
 
@@ -597,6 +639,7 @@ function formatDragonDisplayName(dragon) {
 module.exports = {
   RARITIES,
   DRAGONS,
+  MAX_SPD_STAT,
   NERFED_TPS_BRACKETS,
   ANIME_EVENT_END_MS,
   SHINY_ICON,
