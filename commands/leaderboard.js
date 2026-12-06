@@ -1,11 +1,16 @@
 const fs = require('fs');
 const path = require('path');
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } = require('discord.js');
-const { getAllUsersMap, getRankInfo } = require('../utils/database');
+const {
+  getAllUsersMap,
+  getRankInfo,
+  computeTotalDragonPowerRaw,
+  formatDragonPower,
+} = require('../utils/database');
 
 const seasonPath = path.join(__dirname, '../data/season.json');
 const SEASON_DURATION_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
-const PAGE_SIZE = 10;
+const TOP_LIMIT = 10;
 
 function getSeasonData() {
   const dir = path.dirname(seasonPath);
@@ -58,13 +63,13 @@ async function resolveDisplayUsername(client, guild, userId) {
     return cachedMember.user.username;
   }
 
-  const cachedUser = client.users.cache.get(userId);
+  const cachedUser = client?.users?.cache?.get(userId);
   if (cachedUser) {
     return cachedUser.username;
   }
 
   try {
-    const fetchedUser = await client.users.fetch(userId);
+    const fetchedUser = await client?.users?.fetch?.(userId);
     if (fetchedUser) return fetchedUser.username;
   } catch {
     // Fallback if user cannot be fetched
@@ -73,27 +78,30 @@ async function resolveDisplayUsername(client, guild, userId) {
   return `Player_${String(userId).slice(-4)}`;
 }
 
+function resolveDpRaw(raw) {
+  if (typeof raw?.totalDragonPower === 'number' && Number.isFinite(raw.totalDragonPower)) {
+    return Math.max(0, raw.totalDragonPower);
+  }
+  return Math.max(0, Number(computeTotalDragonPowerRaw(raw || {}) || 0));
+}
+
 module.exports = {
   name: 'leaderboard',
   aliases: ['lb', 'top', 'ranks'],
-  description: 'View the Season 1 Dragon Hunt Leaderboard',
+  description: 'View Top 10 Rank Points or Top 10 Highest Dragon Power',
   async execute(message, args, client) {
+    const botClient = client || message.client;
     const seasonData = getSeasonData();
     const endsText = formatRemainingTime(seasonData.endsAt - Date.now());
 
-    const allUsers = getAllUsersMap();
-    const sortedEntries = Object.entries(allUsers)
-      .map(([userId, raw]) => ({
-        userId,
-        points: Math.max(0, Number(raw?.points || 0)),
-        dp: Math.max(0, Number(raw?.totalDragonPower || 0)),
-      }))
-      .sort((a, b) => {
-        if (b.points !== a.points) return b.points - a.points;
-        return b.dp - a.dp;
-      });
+    const allUsers = getAllUsersMap() || {};
+    const baseEntries = Object.entries(allUsers).map(([userId, raw]) => ({
+      userId: String(userId),
+      points: Math.max(0, Number(raw?.points || 0)),
+      dpRaw: resolveDpRaw(raw),
+    }));
 
-    if (sortedEntries.length === 0) {
+    if (baseEntries.length === 0) {
       const emptyEmbed = new EmbedBuilder()
         .setColor(0xf1c40f)
         .setTitle(`Season ${seasonData.season} Dragon Hunt Leaderboard`)
@@ -104,60 +112,68 @@ module.exports = {
       return message.reply({ embeds: [emptyEmbed] });
     }
 
-    const totalPages = Math.max(1, Math.ceil(sortedEntries.length / PAGE_SIZE));
-    let page = Math.max(1, Math.min(totalPages, parseInt(args[0], 10) || 1)) - 1;
+    const arg0 = String(args?.[0] || '').toLowerCase();
+    let mode = ['dp', 'power', 'dragonpower'].includes(arg0) ? 'dp' : 'points';
 
-    const buildPageEmbed = async (pageIndex) => {
-      const start = pageIndex * PAGE_SIZE;
-      const slice = sortedEntries.slice(start, start + PAGE_SIZE);
+    const buildLeaderboardEmbed = async (currentMode) => {
+      const isDp = currentMode === 'dp';
+      const sorted = [...baseEntries].sort((a, b) => {
+        if (isDp) {
+          if (b.dpRaw !== a.dpRaw) return b.dpRaw - a.dpRaw;
+          return b.points - a.points;
+        }
+        if (b.points !== a.points) return b.points - a.points;
+        return b.dpRaw - a.dpRaw;
+      });
 
+      const top10 = sorted.slice(0, TOP_LIMIT);
       const lines = await Promise.all(
-        slice.map(async (entry, idx) => {
-          const rankNumber = start + idx + 1;
+        top10.map(async (entry, idx) => {
+          const rankNumber = idx + 1;
           const rankInfo = getRankInfo(entry.points);
-          const username = await resolveDisplayUsername(client, message.guild, entry.userId);
+          const username = await resolveDisplayUsername(botClient, message.guild, entry.userId);
+
+          if (isDp) {
+            return `${rankNumber}. ${rankInfo.icon} ${username} | **${formatDragonPower(entry.dpRaw)} DP**`;
+          }
           return `${rankNumber}. ${rankInfo.icon} ${username} | ${entry.points.toLocaleString()}`;
         })
       );
 
-      const embed = new EmbedBuilder()
-        .setColor(0xf1c40f)
-        .setTitle(`Season ${seasonData.season} Dragon Hunt Leaderboard`)
+      return new EmbedBuilder()
+        .setColor(isDp ? 0x9b59b6 : 0xf1c40f)
+        .setTitle(
+          isDp
+            ? `Season ${seasonData.season} Top 10 Highest Dragon Power`
+            : `Season ${seasonData.season} Dragon Hunt Leaderboard`
+        )
         .setDescription(
           `Ends: ${endsText}\n\n` +
-            lines.join('\n')
-        );
-
-      if (totalPages > 1) {
-        embed.setFooter({ text: `Page ${pageIndex + 1}/${totalPages}` });
-      }
-
-      return embed;
+            (lines.length > 0 ? lines.join('\n') : 'No ranked players yet.')
+        )
+        .setFooter({
+          text: isDp
+            ? 'Top 10 Highest Dragon Power'
+            : 'Top 10 Rank Points',
+        });
     };
 
-    const initialEmbed = await buildPageEmbed(page);
-
-    if (totalPages === 1) {
-      return message.reply({ embeds: [initialEmbed] });
-    }
-
-    const buildRow = (idx) =>
+    const buildToggleRow = (currentMode) =>
       new ActionRowBuilder().addComponents(
         new ButtonBuilder()
-          .setCustomId('lb_prev')
-          .setLabel('Prev')
-          .setStyle(ButtonStyle.Secondary)
-          .setDisabled(idx <= 0),
+          .setCustomId('lb_mode_points')
+          .setLabel('Top 10 Points')
+          .setStyle(currentMode === 'points' ? ButtonStyle.Primary : ButtonStyle.Secondary),
         new ButtonBuilder()
-          .setCustomId('lb_next')
-          .setLabel('Next')
-          .setStyle(ButtonStyle.Secondary)
-          .setDisabled(idx >= totalPages - 1)
+          .setCustomId('lb_mode_dp')
+          .setLabel('Top 10 Dragon Power')
+          .setStyle(currentMode === 'dp' ? ButtonStyle.Primary : ButtonStyle.Secondary)
       );
 
+    const initialEmbed = await buildLeaderboardEmbed(mode);
     const msg = await message.reply({
       embeds: [initialEmbed],
-      components: [buildRow(page)],
+      components: [buildToggleRow(mode)],
     });
 
     const collector = msg.createMessageComponentCollector({
@@ -166,16 +182,18 @@ module.exports = {
     });
 
     collector.on('collect', async (interaction) => {
-      if (interaction.customId === 'lb_prev' && page > 0) {
-        page -= 1;
-      } else if (interaction.customId === 'lb_next' && page < totalPages - 1) {
-        page += 1;
+      if (interaction.customId === 'lb_mode_points') {
+        mode = 'points';
+      } else if (interaction.customId === 'lb_mode_dp') {
+        mode = 'dp';
+      } else {
+        return;
       }
 
-      const nextEmbed = await buildPageEmbed(page);
+      const nextEmbed = await buildLeaderboardEmbed(mode);
       await interaction.update({
         embeds: [nextEmbed],
-        components: [buildRow(page)],
+        components: [buildToggleRow(mode)],
       });
     });
 
