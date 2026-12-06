@@ -243,7 +243,7 @@ function buildMaxStatsForRarity(rarityKey) {
     hp: Number(s.hp?.max ?? 500),
     atk: Number(s.atk?.max ?? 105),
     def: Number(s.def?.max ?? 50),
-    spd: Number(s.spd?.max ?? 30),
+    spd: Math.min(31, Number(s.spd?.max ?? 30)),
   };
 }
 
@@ -303,7 +303,7 @@ function normalizeDragonItem(d, idx) {
           hp: Number(d.baseStats.hp ?? 100),
           atk: Number(d.baseStats.atk ?? 50),
           def: Number(d.baseStats.def ?? 20),
-          spd: Number(d.baseStats.spd ?? 10),
+          spd: Math.min(31, Math.max(1, Number(d.baseStats.spd ?? 10))),
         }
       : { hp: 100, atk: 50, def: 20, spd: 10 };
 
@@ -353,6 +353,8 @@ function createZeroSandboxState(opts = {}) {
     Object.prototype.hasOwnProperty.call(bracelets, opts.equippedBracelet) &&
     Number(bracelets[opts.equippedBracelet] || 0) > 0;
 
+  const maxDragonId = dragons.reduce((m, d) => Math.max(m, Number(d?.id || 0)), 0);
+
   const state = {
     coins: Number.isFinite(Number(opts.coins)) ? Math.max(0, Number(opts.coins)) : 0,
     dust: Number.isFinite(Number(opts.dust)) ? Math.max(0, Number(opts.dust)) : 0,
@@ -392,12 +394,66 @@ function createZeroSandboxState(opts = {}) {
     },
     dragons,
     team,
-    nextDragonId: dragons.length + 1,
+    nextDragonId: Math.max(dragons.length + 1, maxDragonId + 1, Number(opts.nextDragonId || 1)),
     journey: opts.journey && typeof opts.journey === 'object' ? opts.journey : {},
   };
 
   state.totalDragonPower = computeTotalDragonPowerRaw(state);
   return state;
+}
+
+function buildSnapshotFromSource(src = {}) {
+  return {
+    coins: Number.isFinite(Number(src.coins)) ? Math.max(0, Number(src.coins)) : 200,
+    dust: Number.isFinite(Number(src.dust)) ? Math.max(0, Number(src.dust)) : 0,
+    eventCoins: Number.isFinite(Number(src.eventCoins)) ? Math.max(0, Number(src.eventCoins)) : 0,
+    bracelets:
+      src.bracelets && typeof src.bracelets === 'object'
+        ? JSON.parse(JSON.stringify(src.bracelets))
+        : {},
+    equippedBracelet: src.equippedBracelet ?? null,
+    exoticPity: Number.isFinite(Number(src.exoticPity)) ? Number(src.exoticPity) : 0,
+    playerLevel: Math.max(1, Math.min(MAX_PLAYER_LEVEL, Number(src.playerLevel || 1))),
+    playerXp: Math.max(0, Number(src.playerXp || 0)),
+    points: Number.isFinite(Number(src.points)) ? Math.max(0, Number(src.points)) : 0,
+    world: Math.max(1, Number(src.world || 1)),
+    worldWins: Math.max(0, Number(src.worldWins || 0)),
+    badges: Array.isArray(src.badges) ? JSON.parse(JSON.stringify(src.badges)) : [],
+    activeDragonId: src.activeDragonId ?? null,
+    eggs: Array.isArray(src.eggs) ? JSON.parse(JSON.stringify(src.eggs)) : [],
+    encountersCount: Math.max(0, Number(src.encountersCount || 0)),
+    talismans:
+      src.talismans && typeof src.talismans === 'object'
+        ? JSON.parse(JSON.stringify(src.talismans))
+        : {},
+    items:
+      src.items && typeof src.items === 'object'
+        ? JSON.parse(JSON.stringify(src.items))
+        : {},
+    dragons: Array.isArray(src.dragons)
+      ? JSON.parse(JSON.stringify(src.dragons)).map(normalizeDragonItem)
+      : [],
+    team: Array.isArray(src.team) ? JSON.parse(JSON.stringify(src.team)) : [],
+    nextDragonId: Number(src.nextDragonId || 1),
+    journey:
+      src.journey && typeof src.journey === 'object'
+        ? JSON.parse(JSON.stringify(src.journey))
+        : {},
+  };
+}
+
+function hasMeaningfulProgress(snap) {
+  if (!snap || typeof snap !== 'object') return false;
+  return (
+    Number(snap.coins || 0) !== 200 ||
+    Number(snap.dust || 0) > 0 ||
+    Number(snap.eventCoins || 0) > 0 ||
+    Number(snap.points || 0) > 0 ||
+    Number(snap.playerXp || 0) > 0 ||
+    Number(snap.playerLevel || 1) > 1 ||
+    (Array.isArray(snap.dragons) && snap.dragons.length > 0) ||
+    (Array.isArray(snap.eggs) && snap.eggs.length > 0)
+  );
 }
 
 function getActiveSandboxContainer(userRecord) {
@@ -450,114 +506,38 @@ function normalizeUserRecord(raw = {}, existingDb = null, userId = null) {
   const isDevs = Boolean(u.devsMode);
   const isTester = Boolean(u.testerMode);
 
-  // Main profile fields (always separate from devProfile & testerProfile)
-  let mainCoins = Number.isFinite(Number(u.coins)) ? Math.max(0, Number(u.coins)) : 200;
-  let mainDust = Number.isFinite(Number(u.dust)) ? Math.max(0, Number(u.dust)) : 0;
-  let mainEventCoins = Number.isFinite(Number(u.eventCoins))
-    ? Math.max(0, Number(u.eventCoins))
-    : 0;
-  let mainPlayerLevel = Math.max(
-    1,
-    Math.min(MAX_PLAYER_LEVEL, Number(u.playerLevel || 1))
-  );
-  let mainPlayerXp = Math.max(0, Number(u.playerXp || 0));
-  let mainPoints = Number.isFinite(Number(u.points)) ? Math.max(0, Number(u.points)) : 0;
-  let mainDragons = Array.isArray(u.dragons) ? u.dragons.map(normalizeDragonItem) : [];
-  let mainTeam = Array.isArray(u.team) ? u.team : [];
-  let mainActiveDragonId = u.activeDragonId ?? null;
-  let mainEggs = Array.isArray(u.eggs) ? u.eggs : [];
-  let mainBadges = Array.isArray(u.badges) ? u.badges : [];
-  let mainEncountersCount = Math.max(0, Number(u.encountersCount || 0));
-  let mainExoticPity = Number.isFinite(Number(u.exoticPity)) ? Number(u.exoticPity) : 0;
-  let mainWorld = Math.max(1, Number(u.world || 1));
-  let mainWorldWins = Math.max(0, Number(u.worldWins || 0));
-  let mainBracelets = u.bracelets;
-  let mainEquippedBracelet = u.equippedBracelet;
-  let mainTalismans = u.talismans;
-  let mainItems = u.items;
-  let mainJourney = u.journey;
+  let mainBackup =
+    u.mainBackup && typeof u.mainBackup === 'object'
+      ? buildSnapshotFromSource(u.mainBackup)
+      : null;
 
-  // Migrate legacy testerBackup if present
-  let initialTesterProfile =
-    u.testerProfile && typeof u.testerProfile === 'object' ? u.testerProfile : null;
-
-  if (isTester && u.testerBackup && typeof u.testerBackup === 'object') {
-    const b = u.testerBackup;
-    initialTesterProfile = {
-      coins: mainCoins,
-      dust: mainDust,
-      eventCoins: mainEventCoins,
-      playerLevel: mainPlayerLevel,
-      playerXp: mainPlayerXp,
-      points: mainPoints,
-      dragons: mainDragons,
-      team: mainTeam,
-      activeDragonId: mainActiveDragonId,
-      eggs: mainEggs,
-      badges: mainBadges,
-      encountersCount: mainEncountersCount,
-      exoticPity: mainExoticPity,
-      world: mainWorld,
-      worldWins: mainWorldWins,
-      bracelets: mainBracelets,
-      equippedBracelet: mainEquippedBracelet,
-      talismans: mainTalismans,
-      items: mainItems,
-      journey: mainJourney,
-    };
-
-    mainCoins = Number(b.coins || 0);
-    mainDust = Number(b.dust || 0);
-    mainEventCoins = Number(b.eventCoins || 0);
-    mainPoints = Number(b.points || 0);
-    mainPlayerLevel = Math.max(1, Math.min(MAX_PLAYER_LEVEL, Number(b.playerLevel || 1)));
-    mainPlayerXp = Math.max(0, Number(b.playerXp || 0));
-    mainDragons = Array.isArray(b.dragons) ? b.dragons.map(normalizeDragonItem) : [];
-    mainTeam = Array.isArray(b.team) ? b.team : [];
-    mainActiveDragonId = b.activeDragonId ?? null;
-    mainEggs = Array.isArray(b.eggs) ? b.eggs : [];
-    mainBadges = Array.isArray(b.badges) ? b.badges : [];
-    mainEncountersCount = Math.max(0, Number(b.encountersCount || 0));
-    mainExoticPity = Number(b.exoticPity || 0);
-    mainWorld = Math.max(1, Number(b.world || 1));
-    mainWorldWins = Math.max(0, Number(b.worldWins || 0));
-    mainBracelets = b.bracelets;
-    mainEquippedBracelet = b.equippedBracelet;
-    mainTalismans = b.talismans;
-    mainItems = b.items;
-    mainJourney = b.journey;
+  if (u.testerBackup && typeof u.testerBackup === 'object') {
+    const legacyBackup = buildSnapshotFromSource(u.testerBackup);
+    if (!mainBackup || hasMeaningfulProgress(legacyBackup)) {
+      mainBackup = legacyBackup;
+    }
   }
 
-  const mainState = createZeroSandboxState({
-    coins: mainCoins,
-    dust: mainDust,
-    eventCoins: mainEventCoins,
-    bracelets: mainBracelets,
-    equippedBracelet: mainEquippedBracelet,
-    exoticPity: mainExoticPity,
-    playerLevel: mainPlayerLevel,
-    playerXp: mainPlayerXp,
-    points: mainPoints,
-    world: mainWorld,
-    worldWins: mainWorldWins,
-    badges: mainBadges,
-    activeDragonId: mainActiveDragonId,
-    eggs: mainEggs,
-    encountersCount: mainEncountersCount,
-    talismans: mainTalismans,
-    items: mainItems,
-    dragons: mainDragons,
-    team: mainTeam,
-    journey: mainJourney,
-  });
+  let mainSource = buildSnapshotFromSource(u);
 
-  // Dev profile starts at 0 stats unless modified in devsMode
+  if (isTester || isDevs) {
+    if (!mainBackup) {
+      mainBackup = buildSnapshotFromSource(u);
+    }
+    mainSource = buildSnapshotFromSource(mainBackup);
+  } else if (mainBackup) {
+    // When neither testerMode nor devsMode is active, keep mainBackup synced with current main state
+    mainBackup = buildSnapshotFromSource(mainSource);
+  }
+
+  const mainState = createZeroSandboxState(mainSource);
+
   const devState = createZeroSandboxState(
     u.devProfile && typeof u.devProfile === 'object' ? u.devProfile : {}
   );
 
-  // Tester profile (isolated from main)
-  const testerBase = initialTesterProfile || {};
+  const testerBase =
+    u.testerProfile && typeof u.testerProfile === 'object' ? u.testerProfile : {};
   const testerDragons = isTester
     ? buildTesterDragonsRoster(testerBase.dragons || [])
     : Array.isArray(testerBase.dragons)
@@ -598,6 +578,7 @@ function normalizeUserRecord(raw = {}, existingDb = null, userId = null) {
     devProfile: devState,
     testerMode: isTester,
     testerProfile: testerState,
+    mainBackup: mainBackup || buildSnapshotFromSource(mainState),
     betaDragonClaimed: Boolean(u.betaDragonClaimed),
     // Root fields always reflect MAIN account only (never dev or tester)
     coins: mainState.coins,
@@ -633,6 +614,9 @@ function finalizeRecordBeforeSave(rec) {
   if (rec.testerProfile) {
     rec.testerProfile.totalDragonPower = computeTotalDragonPowerRaw(rec.testerProfile);
   }
+  if (!rec.devsMode && !rec.testerMode) {
+    rec.mainBackup = buildSnapshotFromSource(rec);
+  }
   return rec;
 }
 
@@ -655,7 +639,8 @@ function grantBetaTesterDragonOnce(userId) {
     rarity: 'EVENT',
   };
 
-  const mainDragons = Array.isArray(current.dragons) ? [...current.dragons] : [];
+  const baseSource = current.mainBackup || current;
+  const mainDragons = Array.isArray(baseSource.dragons) ? [...baseSource.dragons] : [];
   const nextId =
     mainDragons.reduce((maxId, d) => Math.max(maxId, Number(d?.id || 0)), 0) + 1;
 
@@ -686,9 +671,17 @@ function grantBetaTesterDragonOnce(userId) {
   );
 
   mainDragons.push(betaDragon);
-  current.dragons = mainDragons;
-  current.nextDragonId = nextId + 1;
-  if (!current.activeDragonId) current.activeDragonId = betaDragon.id;
+  const nextMain = {
+    ...baseSource,
+    dragons: mainDragons,
+    nextDragonId: nextId + 1,
+    activeDragonId: baseSource.activeDragonId || betaDragon.id,
+  };
+
+  current.mainBackup = buildSnapshotFromSource(nextMain);
+  if (!current.devsMode && !current.testerMode) {
+    Object.assign(current, nextMain);
+  }
   current.betaDragonClaimed = true;
   granted = true;
 
@@ -704,6 +697,10 @@ function enableTesterMode(userId) {
   const db = loadDB();
   const key = String(userId);
   const current = normalizeUserRecord(db[key], db, key);
+
+  if (!current.mainBackup) {
+    current.mainBackup = buildSnapshotFromSource(current);
+  }
 
   const roster = buildTesterDragonsRoster(current.testerProfile?.dragons || []);
   current.testerMode = true;
@@ -746,7 +743,11 @@ function disableTesterMode(userId) {
     return { restored: false, user: wrapEffectiveUser(current) };
   }
 
+  const restoredMain = buildSnapshotFromSource(current.mainBackup || {});
   current.testerMode = false;
+  Object.assign(current, restoredMain);
+  current.mainBackup = buildSnapshotFromSource(restoredMain);
+
   finalizeRecordBeforeSave(current);
   db[key] = current;
   saveDB(db);
@@ -769,11 +770,12 @@ function getMainLeaderboardEntries() {
   const db = loadDB();
   return Object.entries(db).map(([id, raw]) => {
     const normalized = normalizeUserRecord(raw, db, id);
+    const mainSnap = normalized.mainBackup || normalized;
     return {
       id,
       discordId: id,
       userCode: normalized.userCode,
-      points: Math.max(0, Number(normalized.points || 0)),
+      points: Math.max(0, Number(mainSnap.points || 0)),
       dp: Math.max(0, Number(normalized.totalDragonPower || 0)),
       totalDragonPower: Math.max(0, Number(normalized.totalDragonPower || 0)),
     };
@@ -804,12 +806,23 @@ function getUser(userId) {
 function updateUser(userId, updater) {
   const db = loadDB();
   const key = String(userId);
+  const wasDevs = Boolean(db[key]?.devsMode);
+  const wasTester = Boolean(db[key]?.testerMode);
+
   const current = normalizeUserRecord(db[key], db, key);
   const effectiveView = wrapEffectiveUser(current);
   const next =
     typeof updater === 'function' ? updater(effectiveView) : { ...effectiveView, ...updater };
   const targetToSave =
     next && typeof next === 'object' && next.userCode ? next : current;
+
+  // If devsMode or testerMode was just turned OFF inside updater, restore mainBackup cleanly
+  if ((wasDevs && !targetToSave.devsMode) || (wasTester && !targetToSave.testerMode)) {
+    const restoredMain = buildSnapshotFromSource(targetToSave.mainBackup || {});
+    Object.assign(targetToSave, restoredMain);
+    targetToSave.mainBackup = buildSnapshotFromSource(restoredMain);
+  }
+
   const cleanRecord = normalizeUserRecord(targetToSave, db, key);
   finalizeRecordBeforeSave(cleanRecord);
   db[key] = cleanRecord;
@@ -900,7 +913,7 @@ function addDragonToUser(userId, species, baseStats, isShiny = false, options = 
         hp: Number(baseStats?.hp ?? 100),
         atk: Number(baseStats?.atk ?? 50),
         def: Number(baseStats?.def ?? 20),
-        spd: Number(baseStats?.spd ?? 10),
+        spd: Math.min(31, Math.max(1, Number(baseStats?.spd ?? 10))),
       },
       basePower: randInt(dpCfg.min, dpCfg.max),
       caughtAt: new Date().toLocaleString('en-US', {
