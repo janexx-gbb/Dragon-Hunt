@@ -4,6 +4,7 @@ const {
   ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
+  StringSelectMenuBuilder,
   EmbedBuilder,
 } = require('discord.js');
 const {
@@ -43,6 +44,31 @@ const {
 
 const OWNER_ID = '577718126611791872';
 const settingsFilePath = path.join(__dirname, '../data/bot_settings.json');
+
+// Magdagdag lang ng bagong object dito kapag may bagong Mutation
+const DEV_MUTATION_STYLES = [
+  {
+    key: 'normal',
+    label: '✨ Stats',
+    options: { lunar: false, shiny: false },
+  },
+  {
+    key: 'lunar',
+    label: '🌙 Stats (+15%)',
+    options: { lunar: true, shiny: false },
+  },
+  {
+    key: 'shiny',
+    label: '✨ Shiny Stats (+20%)',
+    options: { lunar: false, shiny: true },
+  },
+  // Halimbawa kapag magdadagdag ka ng bagong mutation:
+  // {
+  //   key: 'eclipse',
+  //   label: '🌑 Stats',
+  //   options: { lunar: false, shiny: false, mutation: 'eclipse' },
+  // },
+];
 
 const ADMIN_RARITY_WEIGHT = {
   GOD: 6,
@@ -256,6 +282,50 @@ function parseDragonCustomStatTokens(tokens = []) {
   };
 }
 
+function buildDragonReviewEmbed(dragon, stage = 'dev') {
+  const rObj = RARITIES[dragon.rarity] || {};
+  const blocks = DEV_MUTATION_STYLES.map((mut) => {
+    const s = getDragonMaxStatsPreview(dragon.rarity, dragon.customStats, mut.options);
+    const tpsPct = getDragonTpsPercentage({
+      rarity: dragon.rarity,
+      baseStats: s,
+      customStats: dragon.customStats,
+    });
+    return (
+      `**${mut.label}**\n` +
+      `HP: \`${s.hp}\`\n` +
+      `ATK: \`${s.atk}\`\n` +
+      `DEF: \`${s.def}\`\n` +
+      `SPD: \`${s.spd}\`\n` +
+      `TPS: \`${tpsPct}%\``
+    );
+  });
+
+  return new EmbedBuilder()
+    .setColor(rObj.color || 0x5865f2)
+    .setTitle(`${dragon.icon || '🐉'} ${dragon.name} (\`ID: ${dragon.id}\`)`)
+    .setDescription(
+      `Rarity: ${rObj.icon || ''} **${dragon.rarity}** (${dragon.spawnChance ?? 2}%) • Stage: **${String(stage).toUpperCase()}**\n\n` +
+        blocks.join('\n\n')
+    )
+    .setFooter({ text: `Max SPD Limit: ${MAX_SPD_STAT}` });
+}
+
+function buildDragonReviewSelectRow(dragons = []) {
+  const options = dragons.slice(0, 25).map((d) => ({
+    label: `${d.name} (${d.rarity})`.slice(0, 100),
+    description: `ID: ${d.id} • ${d.spawnChance ?? 2}%`.slice(0, 100),
+    value: String(d.id),
+  }));
+
+  const select = new StringSelectMenuBuilder()
+    .setCustomId('dev_unreleased_dragon_select')
+    .setPlaceholder('Select a dragon to review stats...')
+    .addOptions(options);
+
+  return new ActionRowBuilder().addComponents(select);
+}
+
 function buildMaxStatsPreviewBlock(rarityKey, customStats = null) {
   const baseMax = getDragonMaxStatsPreview(rarityKey, customStats, {
     lunar: false,
@@ -279,8 +349,8 @@ function buildMaxStatsPreviewBlock(rarityKey, customStats = null) {
 
   return (
     `• **Max Stats Preview (100% TPS):** ${fmt(baseMax)}\n` +
-    `• **Max Stats Preview (Lunar 🌙):** ${fmt(lunarMax)}\n` +
-    `• **Max Stats Preview (Shiny ✨):** ${fmt(shinyMax)}\n` +
+    `• **Max Stats Preview (Lunar 🌙 +15%):** ${fmt(lunarMax)}\n` +
+    `• **Max Stats Preview (Shiny ✨ +20%):** ${fmt(shinyMax)}\n` +
     `• **Max Stats Preview (Lunar 🌙 + Shiny ✨):** ${fmt(bothMax)}`
   );
 }
@@ -591,9 +661,9 @@ async function handleDevReleaseCommands(message, rootCmd, args, client) {
           `• \`.devsmode add @user\` / \`.devsmode remove @user\` — Separate 0-stat dev profile\n` +
           `• \`.devadddragon <id> <name> <rarity> <emojiNameOrId> [spawnChance] [hp=min-max atk=min-max def=min-max spd=min-max]\` — Add unreleased dragon + 100% TPS / Lunar / Shiny max stats preview\n` +
           `• \`.devaddrarity <KEY> <Name> <hexColor> <emojiNameOrId> <hp> <atk> <def> <spd>\` — Add unreleased rarity + max stats preview\n` +
-          `• \`.devlistunreleased\` — List queued unreleased dragons & rarities with max stats preview\n` +
+          `• \`.devlistunreleased\` — List queued unreleased dragons & rarities with interactive Dragon Review UI\n` +
           `• \`.devreleasebeta\` (\`.devrb\`) — Release to Beta Testers\n` +
-          `• \`.devreleasemain\` (\`.devrm\`) — Release to Main Public`
+          `• \`.devreleasemain\` (`.devrm`) — Release to Main Public`
       );
     }
 
@@ -729,47 +799,105 @@ async function handleDevReleaseCommands(message, rootCmd, args, client) {
     const current = readUnreleasedContent();
     const rel = getReleaseStageInfo();
     const rarityEntries = Object.values(current.rarities || {});
-    const dragonEntries = current.dragons || [];
+    const dragonEntries = Array.isArray(current.dragons) ? current.dragons : [];
 
     const rLines =
       rarityEntries.length > 0
-        ? rarityEntries
-            .map((r) => {
-              const mp = getDragonMaxStatsPreview(r.key, null, { lunar: false, shiny: false });
-              const ml = getDragonMaxStatsPreview(r.key, null, { lunar: true, shiny: false });
-              const ms = getDragonMaxStatsPreview(r.key, null, { lunar: false, shiny: true });
-              return (
-                `• ${r.icon} **${r.name}** (\`${r.key}\`)\n` +
-                `  100% TPS: HP \`${mp.hp}\` / ATK \`${mp.atk}\` / DEF \`${mp.def}\` / SPD \`${mp.spd}\` • ` +
-                `Lunar 🌙: HP \`${ml.hp}\` / ATK \`${ml.atk}\` / DEF \`${ml.def}\` / SPD \`${ml.spd}\` • ` +
-                `Shiny ✨: HP \`${ms.hp}\` / ATK \`${ms.atk}\` / DEF \`${ms.def}\` / SPD \`${ms.spd}\``
-              );
-            })
-            .join('\n')
+        ? rarityEntries.map((r) => `• ${r.icon} **${r.name}** (\`${r.key}\`)`).join('\n')
         : '• *None*';
 
     const dLines =
       dragonEntries.length > 0
         ? dragonEntries
-            .map((d) => {
-              const mp = getDragonMaxStatsPreview(d.rarity, d.customStats, { lunar: false, shiny: false });
-              const ml = getDragonMaxStatsPreview(d.rarity, d.customStats, { lunar: true, shiny: false });
-              const ms = getDragonMaxStatsPreview(d.rarity, d.customStats, { lunar: false, shiny: true });
-              return (
-                `• ${d.icon} **${d.name}** (\`ID: ${d.id}\`) — \`${d.rarity}\` (${d.spawnChance}%)\n` +
-                `  100% TPS: HP \`${mp.hp}\` / ATK \`${mp.atk}\` / DEF \`${mp.def}\` / SPD \`${mp.spd}\` • ` +
-                `Lunar 🌙: HP \`${ml.hp}\` / ATK \`${ml.atk}\` / DEF \`${ml.def}\` / SPD \`${ml.spd}\` • ` +
-                `Shiny ✨: HP \`${ms.hp}\` / ATK \`${ms.atk}\` / DEF \`${ms.def}\` / SPD \`${ms.spd}\``
-              );
-            })
+            .map(
+              (d) =>
+                `• ${d.icon} **${d.name}** (\`ID: ${d.id}\`) — **${d.rarity}** (${d.spawnChance ?? 2}%)`
+            )
             .join('\n')
         : '• *None*';
 
-    return message.reply(
-      `📦 **UNRELEASED CONTENT QUEUE** (Stage: **${rel.releaseStage.toUpperCase()}** • Max SPD: \`${MAX_SPD_STAT}\`)\n\n` +
-        `**Rarities (${rarityEntries.length}):**\n${rLines}\n\n` +
-        `**Dragons (${dragonEntries.length}):**\n${dLines}`
+    const queueEmbed = new EmbedBuilder()
+      .setColor(0x5865f2)
+      .setTitle('📦 UNRELEASED CONTENT QUEUE')
+      .setDescription(
+        `(Stage: **${rel.releaseStage.toUpperCase()}** • Max SPD: \`${MAX_SPD_STAT}\`)\n\n` +
+          `**Rarities (${rarityEntries.length}):**\n${rLines}\n\n` +
+          `**Dragons (${dragonEntries.length}):**\n${dLines}`
+      );
+
+    const reviewBtnRow = new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId('dev_open_dragon_review')
+        .setLabel('Select Dragon to Review')
+        .setStyle(ButtonStyle.Primary)
+        .setDisabled(dragonEntries.length === 0)
     );
+
+    const queueMsg = await message.reply({
+      embeds: [queueEmbed],
+      components: [reviewBtnRow],
+    });
+
+    if (dragonEntries.length === 0) return queueMsg;
+
+    const collector = queueMsg.createMessageComponentCollector({
+      filter: (i) => i.user.id === OWNER_ID,
+      time: 120000,
+    });
+
+    collector.on('collect', async (interaction) => {
+      if (interaction.customId === 'dev_open_dragon_review') {
+        const selectRow = buildDragonReviewSelectRow(dragonEntries);
+        const backRow = new ActionRowBuilder().addComponents(
+          new ButtonBuilder()
+            .setCustomId('dev_back_to_queue')
+            .setLabel('Back to Queue')
+            .setStyle(ButtonStyle.Secondary)
+        );
+        return interaction.update({
+          embeds: [queueEmbed],
+          components: [selectRow, backRow],
+        });
+      }
+
+      if (interaction.isStringSelectMenu() && interaction.customId === 'dev_unreleased_dragon_select') {
+        const chosenId = String(interaction.values?.[0] || '');
+        const foundDragon = dragonEntries.find((d) => String(d.id) === chosenId);
+        if (!foundDragon) {
+          return interaction.reply({ content: '❌ Dragon not found.', ephemeral: true });
+        }
+
+        const reviewEmbed = buildDragonReviewEmbed(foundDragon, rel.releaseStage);
+        const navRow = new ActionRowBuilder().addComponents(
+          new ButtonBuilder()
+            .setCustomId('dev_open_dragon_review')
+            .setLabel('Change Dragon')
+            .setStyle(ButtonStyle.Primary),
+          new ButtonBuilder()
+            .setCustomId('dev_back_to_queue')
+            .setLabel('Back to Queue')
+            .setStyle(ButtonStyle.Secondary)
+        );
+
+        return interaction.update({
+          embeds: [reviewEmbed],
+          components: [navRow],
+        });
+      }
+
+      if (interaction.customId === 'dev_back_to_queue') {
+        return interaction.update({
+          embeds: [queueEmbed],
+          components: [reviewBtnRow],
+        });
+      }
+    });
+
+    collector.on('end', () => {
+      queueMsg.edit({ components: [] }).catch(() => {});
+    });
+
+    return queueMsg;
   }
 
   if (['devreleasebeta', 'devrb', 'devreleasemain', 'devrm'].includes(cmd)) {
@@ -999,7 +1127,7 @@ module.exports = {
             '• `.devsmode add @user` / `.devsmode remove @user` — Separate 0-stat dev profile\n' +
             '• `.devadddragon <id> <name> <rarity> <emojiNameOrId> [spawnChance] [hp=min-max ...]` — Add unreleased dragon + max preview (100% TPS / Lunar / Shiny)\n' +
             '• `.devaddrarity <KEY> <Name> <hexColor> <emojiNameOrId> <hp> <atk> <def> <spd>` — Add unreleased rarity + max preview\n' +
-            '• `.devlistunreleased` — List queued unreleased dragons & rarities with max stats preview\n' +
+            '• `.devlistunreleased` — List queued unreleased dragons & rarities with interactive Dragon Review UI\n' +
             '• `.devreleasebeta` (`.devrb`) — Release to Beta Testers (Confirm/Cancel)\n' +
             '• `.devreleasemain` (`.devrm`) — Release to Main Public (Confirm/Cancel)\n' +
             '• `.admin givedragon` — View the list of Dragons and their IDs\n' +
