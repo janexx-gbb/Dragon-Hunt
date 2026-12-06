@@ -402,6 +402,27 @@ function createZeroSandboxState(opts = {}) {
   return state;
 }
 
+function createFreshZeroProfile() {
+  return createZeroSandboxState({
+    coins: 0,
+    dust: 0,
+    eventCoins: 0,
+    points: 0,
+    playerLevel: 1,
+    playerXp: 0,
+    dragons: [],
+    team: [],
+    eggs: [],
+    activeDragonId: null,
+    encountersCount: 0,
+    exoticPity: 0,
+    world: 1,
+    worldWins: 0,
+    badges: [],
+    journey: {},
+  });
+}
+
 function buildSnapshotFromSource(src = {}) {
   return {
     coins: Number.isFinite(Number(src.coins)) ? Math.max(0, Number(src.coins)) : 0,
@@ -460,7 +481,7 @@ function getActiveSandboxContainer(userRecord) {
   if (!userRecord || typeof userRecord !== 'object') return null;
   if (userRecord.devsMode) {
     if (!userRecord.devProfile || typeof userRecord.devProfile !== 'object') {
-      userRecord.devProfile = createZeroSandboxState();
+      userRecord.devProfile = createFreshZeroProfile();
     }
     return userRecord.devProfile;
   }
@@ -526,7 +547,6 @@ function normalizeUserRecord(raw = {}, existingDb = null, userId = null) {
     }
     mainSource = buildSnapshotFromSource(mainBackup);
   } else if (mainBackup) {
-    // Kapag nasa Main, i-save/i-sync ang mainBackup sa current mainSource nang hindi pinapalitan ng dev/tester data
     mainBackup = buildSnapshotFromSource(mainSource);
   }
 
@@ -580,7 +600,6 @@ function normalizeUserRecord(raw = {}, existingDb = null, userId = null) {
     testerProfile: testerState,
     mainBackup: mainBackup || buildSnapshotFromSource(mainState),
     betaDragonClaimed: Boolean(u.betaDragonClaimed),
-    // Root fields palaging naka-reflect sa MAIN account data
     coins: mainState.coins,
     dust: mainState.dust,
     eventCoins: mainState.eventCoins,
@@ -698,7 +717,6 @@ function enableTesterMode(userId) {
   const key = String(userId);
   const current = normalizeUserRecord(db[key], db, key);
 
-  // I-save muna ang kasalukuyang Main data bago pumasok sa Tester Mode
   if (!current.devsMode && !current.testerMode) {
     current.mainBackup = buildSnapshotFromSource(current);
   } else if (!current.mainBackup) {
@@ -809,17 +827,23 @@ function getUser(userId) {
 function updateUser(userId, updater) {
   const db = loadDB();
   const key = String(userId);
-  const wasDevs = Boolean(db[key]?.devsMode);
-  const wasTester = Boolean(db[key]?.testerMode);
+  const prevRaw = db[key] && typeof db[key] === 'object' ? db[key] : {};
+  const wasDevs = Boolean(prevRaw.devsMode);
+  const wasTester = Boolean(prevRaw.testerMode);
 
-  const current = normalizeUserRecord(db[key], db, key);
+  const current = normalizeUserRecord(prevRaw, db, key);
   const effectiveView = wrapEffectiveUser(current);
   const next =
     typeof updater === 'function' ? updater(effectiveView) : { ...effectiveView, ...updater };
   const targetToSave =
     next && typeof next === 'object' && next.userCode ? next : current;
 
-  // Kapag lumabas sa devsMode o testerMode, i-restore ang naka-save na mainBackup
+  const isEnteringDevsMode = !wasDevs && Boolean(targetToSave.devsMode);
+
+  if (isEnteringDevsMode) {
+    targetToSave.devProfile = createFreshZeroProfile();
+  }
+
   if ((wasDevs && !targetToSave.devsMode) || (wasTester && !targetToSave.testerMode)) {
     const restoredMain = buildSnapshotFromSource(targetToSave.mainBackup || {});
     Object.assign(targetToSave, restoredMain);
@@ -827,6 +851,10 @@ function updateUser(userId, updater) {
   }
 
   const cleanRecord = normalizeUserRecord(targetToSave, db, key);
+  if (isEnteringDevsMode) {
+    cleanRecord.devProfile = createFreshZeroProfile();
+  }
+
   finalizeRecordBeforeSave(cleanRecord);
   db[key] = cleanRecord;
   saveDB(db);
