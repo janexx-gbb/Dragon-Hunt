@@ -22,6 +22,9 @@ const {
 const {
   RARITIES,
   DRAGONS,
+  reloadDynamicContent,
+  getDragonStatRanges,
+  getDragonMaxStatsPreview,
   rollDragonStats,
   getDragonTpsPercentage,
   formatDragonDisplayName,
@@ -63,6 +66,29 @@ const ADMIN_SORT_MODES = ['rarity', 'id', 'alpha'];
 
 function isAuthorizedAdmin(message) {
   return String(message.author.id) === OWNER_ID;
+}
+
+function createZeroDevProfile(discordId) {
+  return {
+    discordId: String(discordId),
+    coins: 0,
+    dust: 0,
+    eventCoins: 0,
+    points: 0,
+    totalDragonPower: 0,
+    playerLevel: 1,
+    playerXp: 0,
+    encountersCount: 0,
+    nextDragonId: 1,
+    activeDragonId: null,
+    dragons: [],
+    team: [],
+    eggs: [],
+    items: {},
+    talismans: {},
+    journey: {},
+    exoticPity: 0,
+  };
 }
 
 function getReleaseStageInfo() {
@@ -175,6 +201,48 @@ function parseStatRange(token, fallbackMin, fallbackMax) {
     return { min: lo, max: hi };
   }
   return { min: fallbackMin, max: fallbackMax };
+}
+
+function parseDragonCustomStatTokens(tokens = []) {
+  let customStats = null;
+  let spawnChance = null;
+
+  for (const rawTok of tokens) {
+    const str = String(rawTok || '').trim();
+    if (!str) continue;
+
+    const kvMatch = str.match(/^(hp|atk|def|spd)[:=](\d+)\s*-\s*(\d+)$/i);
+    if (kvMatch) {
+      const key = kvMatch[1].toLowerCase();
+      const lo = Math.max(1, Math.round(Math.min(Number(kvMatch[2]), Number(kvMatch[3]))));
+      const hi = Math.max(lo, Math.round(Math.max(Number(kvMatch[2]), Number(kvMatch[3]))));
+      if (!customStats) customStats = {};
+      customStats[key] = { min: lo, max: hi };
+      continue;
+    }
+
+    const slashMatch = str.match(
+      /^(\d+-\d+)\s*\/\s*(\d+-\d+)\s*\/\s*(\d+-\d+)\s*\/\s*(\d+-\d+)$/
+    );
+    if (slashMatch) {
+      if (!customStats) customStats = {};
+      customStats.hp = parseStatRange(slashMatch[1], 500, 1200);
+      customStats.atk = parseStatRange(slashMatch[2], 100, 250);
+      customStats.def = parseStatRange(slashMatch[3], 25, 50);
+      customStats.spd = parseStatRange(slashMatch[4], 1, 35);
+      continue;
+    }
+
+    const numVal = Number(str);
+    if (spawnChance === null && Number.isFinite(numVal) && numVal > 0) {
+      spawnChance = numVal;
+    }
+  }
+
+  return {
+    spawnChance: spawnChance !== null ? spawnChance : 2,
+    customStats: customStats && Object.keys(customStats).length > 0 ? customStats : null,
+  };
 }
 
 function formatBytes(bytes) {
@@ -348,6 +416,7 @@ function getAdminSortLabel(mode) {
 }
 
 function buildDragonCatalogView(page = 1, filterKey = 'ALL', sortMode = 'rarity') {
+  reloadDynamicContent();
   const filtered =
     !filterKey || filterKey === 'ALL'
       ? [...DRAGONS]
@@ -419,6 +488,7 @@ function buildDragonCatalogView(page = 1, filterKey = 'ALL', sortMode = 'rarity'
 }
 
 function findDragonSpecies(query) {
+  reloadDynamicContent();
   const q = String(query || '').trim().toLowerCase();
   if (!q) return null;
 
@@ -460,6 +530,7 @@ async function handleDevReleaseCommands(message, rootCmd, args, client) {
     return message.reply('❌ Only the bot owner can use this command.');
   }
 
+  reloadDynamicContent();
   const cmd = String(rootCmd || '').toLowerCase();
 
   if (cmd === 'devsmode') {
@@ -477,8 +548,8 @@ async function handleDevReleaseCommands(message, rootCmd, args, client) {
       return message.reply(
         `🛠️ **DEV & RELEASE CONTROL**\n` +
           `• **Current Stage:** ${stageLabel}\n` +
-          `• \`.devsmode add @user\` / \`.devsmode remove @user\`\n` +
-          `• \`.devadddragon <id> <name> <rarity> <emojiNameOrId> [spawnChance]\`\n` +
+          `• \`.devsmode add @user\` / \`.devsmode remove @user\` (Separate 0-stat dev profile)\n` +
+          `• \`.devadddragon <id> <name> <rarity> <emojiNameOrId> [spawnChance] [hp=min-max atk=min-max def=min-max spd=min-max]\`\n` +
           `• \`.devaddrarity <KEY> <Name> <hexColor> <emojiNameOrId> <hp> <atk> <def> <spd>\`\n` +
           `• \`.devlistunreleased\`\n` +
           `• \`.devreleasebeta\` (\`.devrb\`) — Release to Beta Testers\n` +
@@ -497,13 +568,21 @@ async function handleDevReleaseCommands(message, rootCmd, args, client) {
       const enable = action === 'add';
       const updated = updateUser(target.discordId, (u) => {
         u.devsMode = enable;
+        if (enable && (!u.devProfile || typeof u.devProfile !== 'object')) {
+          u.devProfile = createZeroDevProfile(target.discordId);
+        }
         return u;
       });
 
+      const mainPoints = Number(updated.points || 0);
+      const devPoints = Number(updated.devProfile?.points || 0);
+
       return message.reply(
         enable
-          ? `✅ **DEVS MODE ENABLED** for **${target.displayName}** (\`User ID: ${updated.userCode}\`)! They can now access unreleased features, new dragons, and rarities.`
-          : `🔄 **DEVS MODE REMOVED** for **${target.displayName}** (\`User ID: ${updated.userCode}\`).`
+          ? `✅ **DEVS MODE ENABLED** for **${target.displayName}** (\`User ID: ${updated.userCode}\`)!\n` +
+              `• **Separate Dev Profile:** All stats start at \`0\` (Main data is untouched: \`Main PTS: ${mainPoints}\` | \`Dev PTS: ${devPoints}\`)\n` +
+              `• Admin commands (like \`.admin setpoints\`) will apply to their **Dev** data while in Devs Mode.`
+          : `🔄 **DEVS MODE REMOVED** for **${target.displayName}** (\`User ID: ${updated.userCode}\`). Returned to Main data (\`Main PTS: ${mainPoints}\`).`
       );
     }
 
@@ -547,9 +626,14 @@ async function handleDevReleaseCommands(message, rootCmd, args, client) {
     };
     writeUnreleasedContent(current);
 
+    const maxPreview = getDragonMaxStatsPreview(rawKey, null, false);
+    const maxLunarPreview = getDragonMaxStatsPreview(rawKey, null, true);
+
     return message.reply(
       `✨ Added unreleased rarity ${resolvedIcon} **${name}** (\`${rawKey}\`)!\n` +
-        `• **HP:** ${hpRange.min}-${hpRange.max} | **ATK:** ${atkRange.min}-${atkRange.max} | **DEF:** ${defRange.min}-${defRange.max} | **SPD:** ${spdRange.min}-${spdRange.max}`
+        `• **Base Range:** HP \`${hpRange.min}-${hpRange.max}\` | ATK \`${atkRange.min}-${atkRange.max}\` | DEF \`${defRange.min}-${defRange.max}\` | SPD \`${spdRange.min}-${spdRange.max}\`\n` +
+        `• **Max Stats Preview (100% TPS):** HP \`${maxPreview.hp}\` | ATK \`${maxPreview.atk}\` | DEF \`${maxPreview.def}\` | SPD \`${maxPreview.spd}\`\n` +
+        `• **Max Stats Preview (Lunar 🌙):** HP \`${maxLunarPreview.hp}\` | ATK \`${maxLunarPreview.atk}\` | DEF \`${maxLunarPreview.def}\` | SPD \`${maxLunarPreview.spd}\``
     );
   }
 
@@ -558,11 +642,10 @@ async function handleDevReleaseCommands(message, rootCmd, args, client) {
     const dragonName = String(args?.[1] || '').trim();
     const rarityKey = String(args?.[2] || '').toUpperCase().trim();
     const emojiInput = args?.[3];
-    const spawnChance = Math.max(0.01, Number(args?.[4] ?? 2));
 
     if (!dragonId || !dragonName || !rarityKey || !emojiInput) {
       return message.reply(
-        '❌ Usage: `.devadddragon <id> <name> <RARITY> <emojiNameOrId> [spawnChance]`'
+        '❌ Usage: `.devadddragon <id> <name> <RARITY> <emojiNameOrId> [spawnChance] [hp=min-max] [atk=min-max] [def=min-max] [spd=min-max]`'
       );
     }
 
@@ -572,7 +655,9 @@ async function handleDevReleaseCommands(message, rootCmd, args, client) {
       );
     }
 
+    const { spawnChance, customStats } = parseDragonCustomStatTokens(args.slice(4));
     const resolvedIcon = await resolvePortalOrRawEmoji(client || message.client, emojiInput);
+
     const current = readUnreleasedContent();
     const filteredDragons = current.dragons.filter(
       (d) => String(d.id).toLowerCase() !== dragonId
@@ -583,7 +668,8 @@ async function handleDevReleaseCommands(message, rootCmd, args, client) {
       name: dragonName,
       icon: resolvedIcon,
       rarity: rarityKey,
-      spawnChance: Number.isFinite(spawnChance) ? spawnChance : 2,
+      spawnChance,
+      customStats,
       unreleased: true,
     });
 
@@ -592,8 +678,17 @@ async function handleDevReleaseCommands(message, rootCmd, args, client) {
       dragons: filteredDragons,
     });
 
+    const effectiveRanges = getDragonStatRanges(rarityKey, customStats);
+    const maxPreview = getDragonMaxStatsPreview(rarityKey, customStats, false);
+    const maxLunarPreview = getDragonMaxStatsPreview(rarityKey, customStats, true);
+    const statSourceLabel = customStats ? 'Custom Dragon Stats' : `${rarityKey} Rarity Stats`;
+
     return message.reply(
-      `🐉 Added unreleased dragon ${resolvedIcon} **${dragonName}** (\`ID: ${dragonId}\`) • Rarity: ${RARITIES[rarityKey].icon} **${rarityKey}** • Spawn: **${spawnChance}%**`
+      `🐉 Added unreleased dragon ${resolvedIcon} **${dragonName}** (\`ID: ${dragonId}\`)!\n` +
+        `• **Rarity:** ${RARITIES[rarityKey].icon} **${rarityKey}** | **Spawn:** **${spawnChance}%** | **Source:** *${statSourceLabel}*\n` +
+        `• **Stat Range:** HP \`${effectiveRanges.hp.min}-${effectiveRanges.hp.max}\` | ATK \`${effectiveRanges.atk.min}-${effectiveRanges.atk.max}\` | DEF \`${effectiveRanges.def.min}-${effectiveRanges.def.max}\` | SPD \`${effectiveRanges.spd.min}-${effectiveRanges.spd.max}\`\n` +
+        `• **Max Stats Preview (100% TPS):** HP \`${maxPreview.hp}\` | ATK \`${maxPreview.atk}\` | DEF \`${maxPreview.def}\` | SPD \`${maxPreview.spd}\`\n` +
+        `• **Max Stats Preview (Lunar 🌙):** HP \`${maxLunarPreview.hp}\` | ATK \`${maxLunarPreview.atk}\` | DEF \`${maxLunarPreview.def}\` | SPD \`${maxLunarPreview.spd}\``
     );
   }
 
@@ -605,16 +700,21 @@ async function handleDevReleaseCommands(message, rootCmd, args, client) {
 
     const rLines =
       rarityEntries.length > 0
-        ? rarityEntries.map((r) => `• ${r.icon} **${r.name}** (\`${r.key}\`)`).join('\n')
+        ? rarityEntries
+            .map((r) => {
+              const mp = getDragonMaxStatsPreview(r.key, null, false);
+              return `• ${r.icon} **${r.name}** (\`${r.key}\`) — Max: HP \`${mp.hp}\` / ATK \`${mp.atk}\` / DEF \`${mp.def}\` / SPD \`${mp.spd}\``;
+            })
+            .join('\n')
         : '• *None*';
 
     const dLines =
       dragonEntries.length > 0
         ? dragonEntries
-            .map(
-              (d) =>
-                `• ${d.icon} **${d.name}** (\`ID: ${d.id}\`) — \`${d.rarity}\` (${d.spawnChance}%)`
-            )
+            .map((d) => {
+              const mp = getDragonMaxStatsPreview(d.rarity, d.customStats, false);
+              return `• ${d.icon} **${d.name}** (\`ID: ${d.id}\`) — \`${d.rarity}\` (${d.spawnChance}%) • Max: HP \`${mp.hp}\` / ATK \`${mp.atk}\` / DEF \`${mp.def}\` / SPD \`${mp.spd}\``;
+            })
             .join('\n')
         : '• *None*';
 
@@ -724,6 +824,7 @@ module.exports = {
       return message.reply('❌ Only the bot owner can use this command.');
     }
 
+    reloadDynamicContent();
     const sub = String(args?.[0] || '').toLowerCase();
 
     if (
@@ -753,9 +854,9 @@ module.exports = {
           `**Bot Status:** ${statusBadge} | **Release Stage:** \`${rel.releaseStage.toUpperCase()}\`\n\n` +
             '• `.admin status` (`ram` / `rom`) — View RAM, ROM/disk storage, cache & uptime\n' +
             '• `.admin clearcache` (`cc`) — Clear Discord RAM cache\n' +
-            '• `.devsmode add @user` / `.devsmode remove @user` — Grant/revoke unreleased access\n' +
-            '• `.devadddragon <id> <name> <rarity> <emojiNameOrId> [spawnChance]` — Add unreleased dragon\n' +
-            '• `.devaddrarity <KEY> <Name> <hexColor> <emojiNameOrId> <hp> <atk> <def> <spd>` — Add unreleased rarity\n' +
+            '• `.devsmode add @user` / `.devsmode remove @user` — Separate 0-stat dev profile\n' +
+            '• `.devadddragon <id> <name> <rarity> <emojiNameOrId> [spawnChance] [hp=min-max ...]` — Add unreleased dragon + max preview\n' +
+            '• `.devaddrarity <KEY> <Name> <hexColor> <emojiNameOrId> <hp> <atk> <def> <spd>` — Add unreleased rarity + max preview\n' +
             '• `.devlistunreleased` — List queued unreleased dragons & rarities\n' +
             '• `.devreleasebeta` (`.devrb`) — Release to Beta Testers (Confirm/Cancel)\n' +
             '• `.devreleasemain` (`.devrm`) — Release to Main Public (Confirm/Cancel)\n' +
@@ -1035,10 +1136,18 @@ module.exports = {
       const isBetaSpecies = String(species.id) === 'beta_dragon' || Boolean(species.hasBetaBadge);
       const isShiny = Boolean(wantShiny || isBetaSpecies);
       const isLunar = Boolean(wantLunar);
-      const rolledStats = rollDragonStats(species.rarity, 1, isBetaSpecies, 0, isLunar);
+      const rolledStats = rollDragonStats(
+        species.rarity,
+        1,
+        isBetaSpecies,
+        0,
+        isLunar,
+        species.customStats
+      );
       const tps = getDragonTpsPercentage({
         rarity: species.rarity,
         baseStats: rolledStats,
+        customStats: species.customStats,
       });
       const rarityObj = RARITIES[species.rarity] || RARITIES.COMMON;
 
@@ -1053,6 +1162,9 @@ module.exports = {
         if (found) {
           found.shiny = isShiny;
           found.lunar = isLunar;
+          if (species.customStats) {
+            found.customStats = species.customStats;
+          }
           if (species.animeTag || species.animeEvent) {
             found.animeTag = true;
             found.animeEvent = true;
@@ -1068,6 +1180,7 @@ module.exports = {
         ...result.dragon,
         shiny: isShiny,
         lunar: isLunar,
+        customStats: species.customStats || null,
         animeTag: Boolean(species.animeTag || species.animeEvent),
         animeEvent: Boolean(species.animeTag || species.animeEvent),
         betaBadge: isBetaSpecies,
