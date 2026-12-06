@@ -5,7 +5,7 @@ const {
   MAX_DRAGON_REBIRTHS,
   REBIRTH_ICON,
 } = require('../utils/database');
-const { RARITIES, getScaledStats } = require('../data/dragons');
+const { RARITIES, MAX_SPD_STAT, getScaledStats, formatDragonDisplayName } = require('../data/dragons');
 
 const MAX_DRAGON_LEVEL = 50;
 
@@ -26,27 +26,29 @@ module.exports = {
       ? parseInt(rawId, 10)
       : Number(user.activeDragonId || user.dragons[0]?.id);
 
-    const dragon = user.dragons.find((d) => d.id === targetId);
+    const dragon = user.dragons.find((d) => Number(d.id) === targetId);
     if (!dragon) {
       return message.reply(`Dragon with ID \`#${targetId}\` was not found.`);
     }
 
     const currentRebirths = Number(dragon.rebirths || 0);
+    const displayName = formatDragonDisplayName(dragon);
+
     if (currentRebirths >= MAX_DRAGON_REBIRTHS) {
       return message.reply(
-        `**${dragon.name}** (\`#${dragon.id}\`) has already reached the maximum **${MAX_DRAGON_REBIRTHS}** rebirths!`
+        `**${displayName}** (\`#${dragon.id}\`) has already reached the maximum **${MAX_DRAGON_REBIRTHS}** rebirths!`
       );
     }
 
     if (Number(dragon.level || 1) < MAX_DRAGON_LEVEL) {
       return message.reply(
-        `**${dragon.name}** (\`#${dragon.id}\`) must reach **Level ${MAX_DRAGON_LEVEL}** before rebirthing! (Current: Lv.${dragon.level || 1})`
+        `**${displayName}** (\`#${dragon.id}\`) must reach **Level ${MAX_DRAGON_LEVEL}** before rebirthing! (Current: Lv.${dragon.level || 1})`
       );
     }
 
     let updatedDragon = null;
     updateUser(userId, (u) => {
-      const idx = u.dragons.findIndex((d) => d.id === targetId);
+      const idx = u.dragons.findIndex((d) => Number(d.id) === targetId);
       if (idx === -1) return u;
 
       const nextRebirths = Math.min(MAX_DRAGON_REBIRTHS, Number(u.dragons[idx].rebirths || 0) + 1);
@@ -66,15 +68,20 @@ module.exports = {
 
     const rarityInfo = RARITIES[updatedDragon.rarity] || RARITIES.COMMON;
     const scaled = getScaledStats(updatedDragon);
+    const lockedSpd = Math.min(
+      MAX_SPD_STAT || 31,
+      Math.max(1, Math.round(Number(updatedDragon?.baseStats?.spd ?? scaled.spd ?? 1)))
+    );
     const totalRebirthBonusPct = Number(updatedDragon.rebirths || 0) * 30;
+    const updatedDisplayName = formatDragonDisplayName(updatedDragon);
 
     const embed = new EmbedBuilder()
       .setColor(rarityInfo.color)
       .setTitle(`${REBIRTH_ICON} Dragon Rebirth Complete!`)
       .setDescription(
-        `**${updatedDragon.name}** (\`#${updatedDragon.id}\`) reset to **Level 1**!\n` +
+        `**${updatedDisplayName}** (\`#${updatedDragon.id}\`) reset to **Level 1**!\n` +
           `Rebirths: ${REBIRTH_ICON.repeat(updatedDragon.rebirths)} (**+${totalRebirthBonusPct}%** stats)\n` +
-          `Stats: HP **${scaled.hp}** | ATK **${scaled.atk}** | DEF **${scaled.def}** | SPD **${scaled.spd}**`
+          `Stats: HP **${scaled.hp}** | ATK **${scaled.atk}** | DEF **${scaled.def}** | SPD **${lockedSpd}**`
       );
 
     return message.reply({ embeds: [embed] });
