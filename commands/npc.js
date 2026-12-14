@@ -31,7 +31,7 @@ const {
 const { formatMoneySuffix } = require('../utils/moneyFormat');
 
 const spawnCooldowns = new Map();
-const SPAWN_COOLDOWN_MS = 3000; // 3 seconds cooldown
+const SPAWN_COOLDOWN_MS = 15000; // 15 seconds cooldown
 
 function getNpcRarityRank(npc) {
   if (typeof npc?.rarityOrder === 'number' && Number.isFinite(npc.rarityOrder)) {
@@ -313,7 +313,7 @@ async function handleSpawnNpcCommand(message) {
   if (now - lastUse < SPAWN_COOLDOWN_MS) {
     const leftSec = ((SPAWN_COOLDOWN_MS - (now - lastUse)) / 1000).toFixed(1);
     return message.reply(
-      `⏳ Wait **${leftSec}s** before using \`.spawnpc\` again (3s cooldown).`
+      `⏳ Wait **${leftSec}s** before using \`.spawnpc\` again (15s cooldown).`
     );
   }
   spawnCooldowns.set(userId, now);
