@@ -122,8 +122,9 @@ const NPC_VARIANTS = [
   { id: 'immortal', name: 'Immortal', icon: '♾️', multiplier: 105, chancePct: 0.001 },
 ];
 
-// Tiers (.irr) - Applies to NPC Money only, single tier applied
+// Tiers (.irr) - Default is None until rolled
 const NPC_TIERS = [
+  { key: 'None', label: 'None', rankIndex: 0, incomeMult: 1, chancePct: 0, highTierConfirm: false },
   { key: 'D', label: 'D', rankIndex: 1, incomeMult: 1.1, chancePct: 35, highTierConfirm: false },
   { key: 'C', label: 'C', rankIndex: 2, incomeMult: 2.5, chancePct: 20, highTierConfirm: false },
   { key: 'B', label: 'B', rankIndex: 3, incomeMult: 3, chancePct: 13, highTierConfirm: false },
@@ -617,8 +618,6 @@ function rollNpcSpawn(options = {}) {
     }
   }
 
-  const defaultTier = NPC_TIERS[0];
-
   return {
     speciesId: chosenDef.id,
     baseSpeciesId: chosenDef.baseId,
@@ -630,8 +629,8 @@ function rollNpcSpawn(options = {}) {
     isSecret,
     variantId: variant ? variant.id : null,
     mutationIds: mutations.map((m) => m.id),
-    tierKey: defaultTier.key,
-    traitId: null, // Walang trait pagka-spawn; .trr ang magro-roll
+    tierKey: 'None',
+    traitId: null,
     level: 1,
     abilityTitle: chosenDef.abilityTitle,
     abilityDescription: chosenDef.abilityDescription,
@@ -673,12 +672,12 @@ function getTraitByQuery(query) {
 }
 
 function getTierByQuery(query) {
-  const q = String(query || '').trim();
-  if (!q) return null;
+  const q = String(query || '').trim().toLowerCase();
+  if (!q || q === 'none') return NPC_TIERS[0];
   return (
     NPC_TIERS.find(
-      (t) => t.key.toLowerCase() === q.toLowerCase() || t.label.toLowerCase() === q.toLowerCase()
-    ) || null
+      (t) => t.key.toLowerCase() === q || t.label.toLowerCase() === q
+    ) || NPC_TIERS[0]
   );
 }
 
@@ -702,12 +701,10 @@ function computeNpcMps(npcInstance, userUpgrades = {}) {
     return acc * (mObj ? Number(mObj.multiplier || 1) : 1);
   }, 1);
 
-  const tierObj = NPC_TIERS.find((t) => t.key === npcInstance?.tierKey) || NPC_TIERS[0];
+  const tierObj = getTierByQuery(npcInstance?.tierKey);
   const tierMult = Number(tierObj?.incomeMult || 1);
 
-  const traitObj = npcInstance?.traitId
-    ? NPC_TRAITS.find((tr) => tr.id === npcInstance.traitId)
-    : null;
+  const traitObj = npcInstance?.traitId ? getTraitByQuery(npcInstance.traitId) : null;
   const traitMult = traitObj ? Number(traitObj.incomeMult || 1) : 1;
 
   const moneyUpgrades = Math.max(0, Number(userUpgrades?.money || 0));
@@ -767,11 +764,8 @@ function formatNpcCardBody(npcInstance, userUpgrades = {}) {
   const def =
     getNpcDefinitionByQuery(npcInstance?.speciesId || npcInstance?.name) ||
     ALL_NPC_DEFINITIONS[ALL_NPC_DEFINITIONS.length - 1];
-  const traitObj = npcInstance?.traitId
-    ? NPC_TRAITS.find((tr) => tr.id === npcInstance.traitId)
-    : null;
-  const tierObj =
-    NPC_TIERS.find((t) => t.key === npcInstance?.tierKey) || NPC_TIERS[0];
+  const traitObj = npcInstance?.traitId ? getTraitByQuery(npcInstance.traitId) : null;
+  const tierObj = getTierByQuery(npcInstance?.tierKey);
   const mps = computeNpcMps(npcInstance, userUpgrades);
   const abilityDesc =
     npcInstance?.abilityDescription ||
@@ -782,10 +776,14 @@ function formatNpcCardBody(npcInstance, userUpgrades = {}) {
     ? `${traitObj.icon} **${traitObj.name}**`
     : '**None**';
 
+  const tierText = tierObj && tierObj.key !== 'None'
+    ? `**${tierObj.label}**`
+    : '**None**';
+
   return (
     `Name: ${formatNpcNameLine(npcInstance)}\n` +
     `Traits: ${traitText}\n` +
-    `Tier: **${tierObj.label}**\n` +
+    `Tier: ${tierText}\n` +
     `Mps: 💰 **${formatMoneySuffix(mps)}/s**\n\n` +
     `Ability\n` +
     `${abilityDesc}`
