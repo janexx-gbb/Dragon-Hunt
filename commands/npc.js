@@ -17,7 +17,6 @@ const {
   getEffectiveLuckMultiplier,
 } = require('../utils/database');
 const {
-  NPC_TRAITS,
   NPC_TIERS,
   SECRET_TAG_ICON,
   SECRET_TAG_CHANCE_PCT,
@@ -94,6 +93,11 @@ function getEquippedSpawnPerks(user) {
   };
 }
 
+function formatTraitShort(npc) {
+  const tr = npc?.traitId ? getTraitByQuery(npc.traitId) : null;
+  return tr ? `${tr.icon} ${tr.name}` : 'None';
+}
+
 function buildNpcCardEmbed(npc, user, ownerUsername) {
   const mps = computeNpcMps(npc, user?.upgrades || {});
   const isEquipped =
@@ -125,11 +129,11 @@ function buildNpcRarityInventoryView(user, username, page = 1) {
     Array.isArray(user?.equippedNpcs) ? user.equippedNpcs.map(Number) : []
   );
 
-  // Order by Rarity (highest rarity first), then MPS, then ID
   const ordered = [...allNpcs].sort((a, b) => {
     const rDiff = getNpcRarityRank(b) - getNpcRarityRank(a);
     if (rDiff !== 0) return rDiff;
-    const mpsDiff = computeNpcMps(b, user?.upgrades || {}) - computeNpcMps(a, user?.upgrades || {});
+    const mpsDiff =
+      computeNpcMps(b, user?.upgrades || {}) - computeNpcMps(a, user?.upgrades || {});
     if (mpsDiff !== 0) return mpsDiff;
     return Number(a.id) - Number(b.id);
   });
@@ -146,11 +150,10 @@ function buildNpcRarityInventoryView(user, username, page = 1) {
   const lines =
     slice.length > 0
       ? slice.map((npc) => {
-          const traitObj = getTraitByQuery(npc.traitId) || NPC_TRAITS[0];
           const tierObj = getTierByQuery(npc.tierKey) || NPC_TIERS[0];
           const mps = computeNpcMps(npc, user?.upgrades || {});
           const eqTag = equippedSet.has(Number(npc.id)) ? '✅ ' : '';
-          return `${eqTag}\`#${npc.id}\` ${formatNpcNameLine(npc)} • Tier **${tierObj.label}** • ${traitObj.icon} ${traitObj.name} • 💰 **${formatMoneySuffix(mps)}/s**`;
+          return `${eqTag}\`#${npc.id}\` ${formatNpcNameLine(npc)} • Tier **${tierObj.label}** • ${formatTraitShort(npc)} • 💰 **${formatMoneySuffix(mps)}/s**`;
         })
       : ['*Your NPC inventory is empty. Use `.spawnpc` to spawn NPCs!*'];
 
@@ -231,11 +234,10 @@ function buildViewNpcListView(user, username, page = 1, secretOnly = false) {
   const lines =
     slice.length > 0
       ? slice.map((npc) => {
-          const traitObj = getTraitByQuery(npc.traitId) || NPC_TRAITS[0];
           const tierObj = getTierByQuery(npc.tierKey) || NPC_TIERS[0];
           const mps = computeNpcMps(npc, user?.upgrades || {});
           const eqTag = equippedSet.has(Number(npc.id)) ? '✅ ' : '';
-          return `${eqTag}\`#${npc.id}\` ${formatNpcNameLine(npc)} • Tier **${tierObj.label}** • ${traitObj.icon} ${traitObj.name} • 💰 **${formatMoneySuffix(mps)}/s**`;
+          return `${eqTag}\`#${npc.id}\` ${formatNpcNameLine(npc)} • Tier **${tierObj.label}** • ${formatTraitShort(npc)} • 💰 **${formatMoneySuffix(mps)}/s**`;
         })
       : [
           secretOnly
@@ -304,24 +306,50 @@ async function handleSpawnNpcCommand(message) {
   const lastUse = spawnCooldowns.get(userId) || 0;
   if (now - lastUse < SPAWN_COOLDOWN_MS) {
     const leftSec = ((SPAWN_COOLDOWN_MS - (now - lastUse)) / 1000).toFixed(1);
-    return message.reply(`⏳ Wait **${leftSec}s** before using \`.spawnpc\` again (3s cooldown).`);
+    return message.reply(
+      `⏳ Wait **${leftSec}s** before using \`.spawnpc\` again (3s cooldown).`
+    );
   }
   spawnCooldowns.set(userId, now);
 
   const syncedUser = syncUserActivityAndMps(userId);
   const luckMult = getEffectiveLuckMultiplier(syncedUser);
   const perks = getEquippedSpawnPerks(syncedUser);
-  const totalRolls = 1 + perks.extraSpawnRolls;
+
+  const firstRolled = rollNpcSpawn({
+    luckMultiplier: luckMult,
+    forceAurora: perks.forceAurora,
+    variantBonusPct: perks.variantBonusPct,
+  });
 
   const spawnedResults = [];
-  for (let i = 0; i < totalRolls; i += 1) {
-    const rolled = rollNpcSpawn({
-      luckMultiplier: luckMult,
-      forceAurora: perks.forceAurora,
-      variantBonusPct: perks.variantBonusPct,
-    });
-    const created = addNpcToUser(userId, rolled, { autoEquip: true });
-    if (created) spawnedResults.push(created);
+  const firstCreated = addNpcToUser(userId, firstRolled, { autoEquip: true });
+  if (firstCreated) spawnedResults.push(firstCreated);
+
+  // Balanced duplicate: exact duplicate copy of the first rolled NPC (no trait, no random OP reroll)
+  for (let i = 0; i < perks.extraSpawnRolls; i += 1) {
+    const duplicateCopy = {
+      speciesId: firstRolled.speciesId,
+      baseSpeciesId: firstRolled.baseSpeciesId,
+      name: firstRolled.name,
+      icon: firstRolled.icon,
+      baseMps: firstRolled.baseMps,
+      rarityOrder: firstRolled.rarityOrder,
+      moneyBonusPct: firstRolled.moneyBonusPct,
+      isSecret: firstRolled.isSecret,
+      variantId: firstRolled.variantId,
+      mutationIds: Array.isArray(firstRolled.mutationIds)
+        ? [...firstRolled.mutationIds]
+        : [],
+      tierKey: firstRolled.tierKey,
+      traitId: null,
+      level: 1,
+      abilityTitle: firstRolled.abilityTitle,
+      abilityDescription: firstRolled.abilityDescription,
+      perks: firstRolled.perks || {},
+    };
+    const dupCreated = addNpcToUser(userId, duplicateCopy, { autoEquip: true });
+    if (dupCreated) spawnedResults.push(dupCreated);
   }
 
   if (spawnedResults.length === 0) {
@@ -329,28 +357,35 @@ async function handleSpawnNpcCommand(message) {
   }
 
   const updatedUser = getUser(userId);
-  const primaryNpc = spawnedResults[0];
+  const totalMpsText = formatMoneySuffix(getUserTotalMps(updatedUser));
+  const cashText = formatMoneySuffix(updatedUser.cash);
 
-  const blocks = spawnedResults.map((npc) => formatNpcCardBody(npc, updatedUser.upgrades || {}));
-  const duplicateNotice =
-    perks.extraSpawnRolls > 0
-      ? `⚡ **Devoir Xigris Ability Triggered!** Spawned **${spawnedResults.length} NPCs**!\n\n`
-      : '';
+  // Separate embed per spawned NPC so each has its own thumbnail picture
+  const embeds = spawnedResults.map((npc, idx) => {
+    const headerNote =
+      idx === 0 && perks.extraSpawnRolls > 0
+        ? '⚡ **Devoir Xigris Ability Triggered!** Duplicated spawned NPC.\n\n'
+        : idx > 0
+          ? '🪞 **Duplicate Copy**\n\n'
+          : '';
 
-  const embed = new EmbedBuilder()
-    .setColor(spawnedResults.some((n) => n.isSecret) ? 0xff007f : 0xf1c40f)
-    .setTitle('✨ NPC SPAWNED!')
-    .setDescription(`${duplicateNotice}${blocks.join('\n\n───────────────\n\n')}`)
-    .setFooter({
-      text: `ID: #${primaryNpc.id} • Total MPS: ${formatMoneySuffix(getUserTotalMps(updatedUser))}/s • Cash: ${formatMoneySuffix(updatedUser.cash)}`,
-    });
+    const emb = new EmbedBuilder()
+      .setColor(npc.isSecret ? 0xff007f : 0xf1c40f)
+      .setTitle(idx === 0 ? '✨ NPC SPAWNED!' : `✨ DUPLICATE NPC #${idx + 1}`)
+      .setDescription(`${headerNote}${formatNpcCardBody(npc, updatedUser.upgrades || {})}`)
+      .setFooter({
+        text: `ID: #${npc.id} • Total MPS: ${totalMpsText}/s • Cash: ${cashText}`,
+      });
 
-  const thumbUrl = getNpcImageUrl(primaryNpc);
-  if (thumbUrl) {
-    embed.setThumbnail(thumbUrl);
-  }
+    const thumbUrl = getNpcImageUrl(npc);
+    if (thumbUrl) {
+      emb.setThumbnail(thumbUrl);
+    }
 
-  return message.reply({ embeds: [embed] });
+    return emb;
+  });
+
+  return message.reply({ embeds });
 }
 
 async function handleViewNpcCommand(message) {
