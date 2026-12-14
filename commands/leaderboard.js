@@ -6,7 +6,9 @@ const {
   getRankInfo,
   computeTotalDragonPowerRaw,
   formatDragonPower,
+  getUserTotalMps,
 } = require('../utils/database');
+const { formatMoneySuffix } = require('../utils/moneyFormat');
 
 const seasonPath = path.join(__dirname, '../data/season.json');
 const SEASON_DURATION_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
@@ -57,6 +59,21 @@ function formatRemainingTime(ms) {
   return `${minutes}m`;
 }
 
+function formatPlayedDuration(ms) {
+  const totalSeconds = Math.max(0, Math.floor(Number(ms || 0) / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+
+  if (hours > 0) {
+    return `${hours}h ${minutes}m ${seconds}s`;
+  }
+  if (minutes > 0) {
+    return `${minutes}m ${seconds}s`;
+  }
+  return `${seconds}s`;
+}
+
 async function resolveDisplayUsername(client, guild, userId) {
   const cachedMember = guild?.members?.cache?.get(userId);
   if (cachedMember) {
@@ -85,21 +102,43 @@ function resolveDpRaw(raw) {
   return Math.max(0, Number(computeTotalDragonPowerRaw(raw || {}) || 0));
 }
 
+function resolveModeFromArg(rawArg) {
+  const arg = String(rawArg || '').toLowerCase();
+  if (['dp', 'power', 'dragonpower'].includes(arg)) return 'dp';
+  if (['cash', 'money'].includes(arg)) return 'cash';
+  if (['mps', 'income', 'persec', 'moneypersecond'].includes(arg)) return 'mps';
+  if (['earned', 'total', 'totalmoney', 'totalearned'].includes(arg)) return 'earned';
+  if (['time', 'playtime', 'played', 'playedtime'].includes(arg)) return 'time';
+  return 'points';
+}
+
 module.exports = {
   name: 'leaderboard',
   aliases: ['lb', 'top', 'ranks'],
-  description: 'View Top 10 Rank Points or Top 10 Highest Dragon Power',
+  description:
+    'View Top 10 Rank Points, Dragon Power, Cash, Money/sec (MPS), Total Money Earned, or Played Time',
   async execute(message, args, client) {
     const botClient = client || message.client;
     const seasonData = getSeasonData();
     const endsText = formatRemainingTime(seasonData.endsAt - Date.now());
 
     const allUsers = getAllUsersMap() || {};
-    const baseEntries = Object.entries(allUsers).map(([userId, raw]) => ({
-      userId: String(userId),
-      points: Math.max(0, Number(raw?.points || 0)),
-      dpRaw: resolveDpRaw(raw),
-    }));
+    const baseEntries = Object.entries(allUsers).map(([userId, raw]) => {
+      const cash = Math.max(0, Number(raw?.cash || 0));
+      const totalMoneyEarned = Math.max(cash, Number(raw?.totalMoneyEarned || 0));
+      const mps = Math.max(0, Number(getUserTotalMps(raw || {}) || 0));
+      const playedTimeMs = Math.max(0, Number(raw?.playedTimeMs || 0));
+
+      return {
+        userId: String(userId),
+        points: Math.max(0, Number(raw?.points || 0)),
+        dpRaw: resolveDpRaw(raw),
+        cash,
+        mps,
+        totalMoneyEarned,
+        playedTimeMs,
+      };
+    });
 
     if (baseEntries.length === 0) {
       const emptyEmbed = new EmbedBuilder()
@@ -107,19 +146,35 @@ module.exports = {
         .setTitle(`Season ${seasonData.season} Dragon Hunt Leaderboard`)
         .setDescription(
           `Ends: ${endsText}\n\n` +
-            `No players ranked yet! Battle in \`.battle\` or \`.journey\` to earn points.`
+            `No players ranked yet! Battle in \`.battle\` or spawn NPCs in \`.spawnpc\` to climb the ranks.`
         );
       return message.reply({ embeds: [emptyEmbed] });
     }
 
-    const arg0 = String(args?.[0] || '').toLowerCase();
-    let mode = ['dp', 'power', 'dragonpower'].includes(arg0) ? 'dp' : 'points';
+    let mode = resolveModeFromArg(args?.[0]);
 
     const buildLeaderboardEmbed = async (currentMode) => {
-      const isDp = currentMode === 'dp';
       const sorted = [...baseEntries].sort((a, b) => {
-        if (isDp) {
+        if (currentMode === 'dp') {
           if (b.dpRaw !== a.dpRaw) return b.dpRaw - a.dpRaw;
+          return b.points - a.points;
+        }
+        if (currentMode === 'cash') {
+          if (b.cash !== a.cash) return b.cash - a.cash;
+          return b.totalMoneyEarned - a.totalMoneyEarned;
+        }
+        if (currentMode === 'mps') {
+          if (b.mps !== a.mps) return b.mps - a.mps;
+          return b.cash - a.cash;
+        }
+        if (currentMode === 'earned') {
+          if (b.totalMoneyEarned !== a.totalMoneyEarned) {
+            return b.totalMoneyEarned - a.totalMoneyEarned;
+          }
+          return b.cash - a.cash;
+        }
+        if (currentMode === 'time') {
+          if (b.playedTimeMs !== a.playedTimeMs) return b.playedTimeMs - a.playedTimeMs;
           return b.points - a.points;
         }
         if (b.points !== a.points) return b.points - a.points;
@@ -133,33 +188,73 @@ module.exports = {
           const rankInfo = getRankInfo(entry.points);
           const username = await resolveDisplayUsername(botClient, message.guild, entry.userId);
 
-          if (isDp) {
-            return `${rankNumber}. ${rankInfo.icon} ${username} | **${formatDragonPower(entry.dpRaw)} DP**`;
+          if (currentMode === 'dp') {
+            return `${rankNumber}. ${rankInfo.icon} **${username}** | **${formatDragonPower(entry.dpRaw)} DP**`;
           }
-          return `${rankNumber}. ${rankInfo.icon} ${username} | ${entry.points.toLocaleString()}`;
+          if (currentMode === 'cash') {
+            return `${rankNumber}. 💰 **${username}** | **${formatMoneySuffix(entry.cash)}**`;
+          }
+          if (currentMode === 'mps') {
+            return `${rankNumber}. ⚡ **${username}** | **${formatMoneySuffix(entry.mps)}/s**`;
+          }
+          if (currentMode === 'earned') {
+            return `${rankNumber}. 🏦 **${username}** | **${formatMoneySuffix(entry.totalMoneyEarned)}**`;
+          }
+          if (currentMode === 'time') {
+            return `${rankNumber}. ⏱️ **${username}** | **${formatPlayedDuration(entry.playedTimeMs)}**`;
+          }
+          return `${rankNumber}. ${rankInfo.icon} **${username}** | **${entry.points.toLocaleString()} PTS**`;
         })
       );
 
+      const metaByMode = {
+        points: {
+          color: 0xf1c40f,
+          title: `Season ${seasonData.season} Dragon Hunt Leaderboard`,
+          footer: 'Top 10 Rank Points • Use .lb points | dp | cash | mps | earned | time',
+        },
+        dp: {
+          color: 0x9b59b6,
+          title: `Season ${seasonData.season} Top 10 Highest Dragon Power`,
+          footer: 'Top 10 Highest Dragon Power • Use .lb points | dp | cash | mps | earned | time',
+        },
+        cash: {
+          color: 0x2ecc71,
+          title: '💰 Top 10 Richest Players (Cash)',
+          footer: 'Top 10 Current Cash • Use .lb points | dp | cash | mps | earned | time',
+        },
+        mps: {
+          color: 0xe67e22,
+          title: '⚡ Top 10 Highest Money per Second (MPS)',
+          footer: 'Top 10 Money/sec • Use .lb points | dp | cash | mps | earned | time',
+        },
+        earned: {
+          color: 0x1abc9c,
+          title: '🏦 Top 10 Total Money Earned',
+          footer: 'Top 10 All-Time Cash Earned • Use .lb points | dp | cash | mps | earned | time',
+        },
+        time: {
+          color: 0x3498db,
+          title: '⏱️ Top 10 Most Played Time',
+          footer: 'Top 10 Active Playtime • Use .lb points | dp | cash | mps | earned | time',
+        },
+      };
+
+      const meta = metaByMode[currentMode] || metaByMode.points;
+      const headerLine =
+        currentMode === 'points' || currentMode === 'dp' ? `Ends: ${endsText}\n\n` : '';
+
       return new EmbedBuilder()
-        .setColor(isDp ? 0x9b59b6 : 0xf1c40f)
-        .setTitle(
-          isDp
-            ? `Season ${seasonData.season} Top 10 Highest Dragon Power`
-            : `Season ${seasonData.season} Dragon Hunt Leaderboard`
-        )
+        .setColor(meta.color)
+        .setTitle(meta.title)
         .setDescription(
-          `Ends: ${endsText}\n\n` +
-            (lines.length > 0 ? lines.join('\n') : 'No ranked players yet.')
+          headerLine + (lines.length > 0 ? lines.join('\n') : 'No ranked players yet.')
         )
-        .setFooter({
-          text: isDp
-            ? 'Top 10 Highest Dragon Power'
-            : 'Top 10 Rank Points',
-        });
+        .setFooter({ text: meta.footer });
     };
 
-    const buildToggleRow = (currentMode) =>
-      new ActionRowBuilder().addComponents(
+    const buildToggleRows = (currentMode) => {
+      const row1 = new ActionRowBuilder().addComponents(
         new ButtonBuilder()
           .setCustomId('lb_mode_points')
           .setLabel('Top 10 Points')
@@ -167,33 +262,58 @@ module.exports = {
         new ButtonBuilder()
           .setCustomId('lb_mode_dp')
           .setLabel('Top 10 Dragon Power')
-          .setStyle(currentMode === 'dp' ? ButtonStyle.Primary : ButtonStyle.Secondary)
+          .setStyle(currentMode === 'dp' ? ButtonStyle.Primary : ButtonStyle.Secondary),
+        new ButtonBuilder()
+          .setCustomId('lb_mode_cash')
+          .setLabel('Cash')
+          .setEmoji('💰')
+          .setStyle(currentMode === 'cash' ? ButtonStyle.Success : ButtonStyle.Secondary)
       );
+
+      const row2 = new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId('lb_mode_mps')
+          .setLabel('Money/sec (MPS)')
+          .setEmoji('⚡')
+          .setStyle(currentMode === 'mps' ? ButtonStyle.Success : ButtonStyle.Secondary),
+        new ButtonBuilder()
+          .setCustomId('lb_mode_earned')
+          .setLabel('Total Earned')
+          .setEmoji('🏦')
+          .setStyle(currentMode === 'earned' ? ButtonStyle.Success : ButtonStyle.Secondary),
+        new ButtonBuilder()
+          .setCustomId('lb_mode_time')
+          .setLabel('Played Time')
+          .setEmoji('⏱️')
+          .setStyle(currentMode === 'time' ? ButtonStyle.Success : ButtonStyle.Secondary)
+      );
+
+      return [row1, row2];
+    };
 
     const initialEmbed = await buildLeaderboardEmbed(mode);
     const msg = await message.reply({
       embeds: [initialEmbed],
-      components: [buildToggleRow(mode)],
+      components: buildToggleRows(mode),
     });
 
     const collector = msg.createMessageComponentCollector({
       filter: (i) => i.user.id === message.author.id,
-      time: 60000,
+      time: 90000,
     });
 
     collector.on('collect', async (interaction) => {
-      if (interaction.customId === 'lb_mode_points') {
-        mode = 'points';
-      } else if (interaction.customId === 'lb_mode_dp') {
-        mode = 'dp';
-      } else {
-        return;
-      }
+      const id = String(interaction.customId || '');
+      if (!id.startsWith('lb_mode_')) return;
+
+      const nextMode = id.replace('lb_mode_', '');
+      if (!['points', 'dp', 'cash', 'mps', 'earned', 'time'].includes(nextMode)) return;
+      mode = nextMode;
 
       const nextEmbed = await buildLeaderboardEmbed(mode);
       await interaction.update({
         embeds: [nextEmbed],
-        components: [buildToggleRow(mode)],
+        components: buildToggleRows(mode),
       });
     });
 
