@@ -13,6 +13,7 @@ const {
 const { TALISMANS, TALISMAN_ORDER } = require('../data/talismans');
 const { CURRENCY_ICONS, rollTreasureDrop } = require('../data/item');
 const { recordQuestAction, EVENT_COIN_ICON, isEventRunning } = require('../utils/klauss_event');
+const { getDragonNpcModifiers } = require('../utils/npcDragonPerks');
 
 const activeHunts = new Set();
 const channelTreasures = new Map(); // channelId -> { treasure, expiresAt }
@@ -166,15 +167,36 @@ module.exports = {
         // 3. WILD DRAGON APPEARS
         const currentUser = getUser(userId);
         const includeEvent = isEventRunning();
-        const dragon = rollDragonEncounter(includeEvent, Date.now(), currentUser);
+        let dragon = rollDragonEncounter(includeEvent, Date.now(), currentUser);
+
+        // NPC Perk: Godspawn (e.g., Dexoxyz Brixy) chance to upgrade spawn to GOD rarity
+        const initialNpcMods = getDragonNpcModifiers(currentUser, dragon);
+        let godSpawnTriggered = false;
+        if (
+          RARITIES?.GOD &&
+          String(dragon?.rarity || '').toUpperCase() !== 'GOD' &&
+          Number(initialNpcMods.godHuntSpawnChancePct || 0) > 0 &&
+          Math.random() * 100 < Number(initialNpcMods.godHuntSpawnChancePct || 0)
+        ) {
+          dragon = {
+            ...dragon,
+            rarity: 'GOD',
+            rarityColor: RARITIES.GOD.color || dragon.rarityColor,
+          };
+          godSpawnTriggered = true;
+        }
+
         const rarityInfo = RARITIES[dragon.rarity] || RARITIES.COMMON;
         const displayWildName = formatDragonDisplayName(dragon);
+        const godSpawnNote = godSpawnTriggered
+          ? '\n✨ *NPC Godspawn ability boosted this encounter to **GOD** rarity!*'
+          : '';
 
         const wildEmbed = new EmbedBuilder()
           .setColor(rarityInfo.color)
           .setTitle('A wild Dragon Appears!! 😱')
           .setDescription(
-            `You Spotted ${dragon.icon} **${displayWildName}** Use Talisman to seal the dragon.`
+            `You Spotted ${dragon.icon} **${displayWildName}** Use Talisman to seal the dragon.${godSpawnNote}`
           );
 
         const dragonImageUrl = getEntityEmojiUrl(dragon);
@@ -244,9 +266,11 @@ module.exports = {
             String(latestUser?.equippedBracelet || '').toLowerCase() === 'lunar_bracelet' ||
             String(latestUser?.equippedBracelet || '').toLowerCase() === 'lunar bracelet';
 
+          const npcMods = getDragonNpcModifiers(latestUser, dragon);
+
           const isShiny = rollShinyChance(
             dragon.rarity,
-            0,
+            Number(npcMods.shinyDragonBoostPct || 0),
             dragon.shinyChancePct ?? null
           );
           const isLunar = rollLunarMutation(
@@ -254,7 +278,6 @@ module.exports = {
             dragon.lunarChancePct ?? null
           );
 
-          // Lunar gives +15% base stats and can stack with Shiny
           const rolledBaseStats = rollDragonStats(
             dragon.rarity,
             talisman.luckBoost,
@@ -271,11 +294,18 @@ module.exports = {
             isShiny
           );
 
+          const maxLevelTriggered =
+            Number(npcMods.maxLevelHuntChancePct || 0) > 0 &&
+            Math.random() * 100 < Number(npcMods.maxLevelHuntChancePct || 0);
+
           updateUser(userId, (u) => {
             const target = u.dragons.find((d) => Number(d.id) === Number(savedDragon.id));
             if (target) {
               target.shiny = Boolean(isShiny || target.shiny);
               target.lunar = Boolean(isLunar);
+              if (maxLevelTriggered) {
+                target.level = Math.max(Number(target.level || 1), 100);
+              }
               if (dragon.customStats) {
                 target.customStats = dragon.customStats;
               }
@@ -289,6 +319,9 @@ module.exports = {
 
           savedDragon.shiny = Boolean(isShiny || savedDragon.shiny);
           savedDragon.lunar = Boolean(isLunar);
+          if (maxLevelTriggered) {
+            savedDragon.level = Math.max(Number(savedDragon.level || 1), 100);
+          }
           if (dragon.customStats) {
             savedDragon.customStats = dragon.customStats;
           }
@@ -324,6 +357,9 @@ module.exports = {
           const pityText = usedExotic
             ? `\nExotic Pity: ${hitExoticPity ? 'MAX STATS TRIGGERED (Reset to 0/100)' : `${nextPity}/100`}`
             : '';
+          const maxLevelText = maxLevelTriggered
+            ? '\n🔥 **Cinder Surge Triggered!** Dragon sealed at **Max Level (100)**!'
+            : '';
 
           const caughtEmbed = new EmbedBuilder()
             .setColor(0x2ecc71)
@@ -338,6 +374,7 @@ module.exports = {
                 `TPS| ${tpsPct}%\n\n` +
                 `**Reward:** +${coinReward} ${CURRENCY_ICONS.coins} ${isFirstTime ? '(First-Time Catch Bonus!)' : ''}` +
                 pityText +
+                maxLevelText +
                 questText
             );
 
