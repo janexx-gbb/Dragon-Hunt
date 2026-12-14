@@ -1,6 +1,12 @@
 const fs = require('fs');
 const path = require('path');
 const { RARITIES, DRAGONS } = require('../data/dragons');
+const {
+  MAX_EQUIPPED_NPC_SLOTS_DEFAULT,
+  MAX_EQUIPPED_NPC_SLOTS_CAP,
+  EXTRA_NPC_SLOT_COST_CASH,
+  computeNpcMps,
+} = require('../data/npcs');
 
 const dbPath = path.join(__dirname, '../data/players.json');
 const settingsPath = path.join(__dirname, '../data/bot_settings.json');
@@ -53,10 +59,24 @@ const MAX_DRAGON_REBIRTHS = 5;
 const MAX_DP_RAW = 1e36;
 const TESTER_INFINITE_AMOUNT = 999999999999;
 
+const MAX_LUCK_UPGRADE_LEVEL = 10000;
+const MAX_MONEY_UPGRADE_LEVEL = 1000;
+
 const ISOLATED_MODE_KEYS = new Set([
   'coins',
   'dust',
   'eventCoins',
+  'cash',
+  'totalMoneyEarned',
+  'playedTimeMs',
+  'lastActiveAt',
+  'npcSlotsUnlocked',
+  'npcs',
+  'equippedNpcs',
+  'nextNpcId',
+  'upgrades',
+  'potions',
+  'activeBuffs',
   'bracelets',
   'equippedBracelet',
   'exoticPity',
@@ -333,11 +353,82 @@ function normalizeDragonItem(d, idx) {
   };
 }
 
+function normalizeNpcItem(n, idx) {
+  const item = n && typeof n === 'object' ? n : {};
+  return {
+    ...item,
+    id: Number(item.id || idx + 1),
+    speciesId: String(item.speciesId || 'kazelor_sivux'),
+    baseSpeciesId: String(item.baseSpeciesId || item.speciesId || 'kazelor_sivux'),
+    name: String(item.name || 'Kazelor Sivux'),
+    icon: String(item.icon || '<:Kazelor:1581477012542062825>'),
+    baseMps: Number.isFinite(Number(item.baseMps)) ? Number(item.baseMps) : 1000,
+    moneyBonusPct: Number.isFinite(Number(item.moneyBonusPct)) ? Number(item.moneyBonusPct) : 0,
+    isSecret: Boolean(item.isSecret),
+    variantId: item.variantId ? String(item.variantId) : null,
+    mutationIds: Array.isArray(item.mutationIds)
+      ? item.mutationIds.map((m) => String(m))
+      : [],
+    tierKey: String(item.tierKey || 'D'),
+    traitId: String(item.traitId || 'ninja'),
+    level: Math.max(1, Number(item.level || 1)),
+    abilityTitle: item.abilityTitle || '',
+    abilityDescription: item.abilityDescription || '',
+    perks: item.perks && typeof item.perks === 'object' ? { ...item.perks } : {},
+  };
+}
+
+function normalizeUpgrades(rawUpgrades) {
+  const u = rawUpgrades && typeof rawUpgrades === 'object' ? rawUpgrades : {};
+  return {
+    luck: Math.max(0, Math.min(MAX_LUCK_UPGRADE_LEVEL, Math.floor(Number(u.luck || 0)))),
+    money: Math.max(0, Math.min(MAX_MONEY_UPGRADE_LEVEL, Math.floor(Number(u.money || 0)))),
+  };
+}
+
+function normalizePotions(rawPotions) {
+  const p = rawPotions && typeof rawPotions === 'object' ? rawPotions : {};
+  return {
+    luck_potion: Math.max(0, Math.floor(Number(p.luck_potion || 0))),
+    damage_potion: Math.max(0, Math.floor(Number(p.damage_potion || 0))),
+    coin_potion: Math.max(0, Math.floor(Number(p.coin_potion || 0))),
+    trait_potion: Math.max(0, Math.floor(Number(p.trait_potion || 0))),
+  };
+}
+
+function normalizeActiveBuffs(rawBuffs) {
+  const b = rawBuffs && typeof rawBuffs === 'object' ? rawBuffs : {};
+  const now = Date.now();
+  return {
+    luckUntil: Number(b.luckUntil || 0) > now ? Number(b.luckUntil) : 0,
+    damageUntil: Number(b.damageUntil || 0) > now ? Number(b.damageUntil) : 0,
+    cashUntil: Number(b.cashUntil || 0) > now ? Number(b.cashUntil) : 0,
+    traitLuckUntil: Number(b.traitLuckUntil || 0) > now ? Number(b.traitLuckUntil) : 0,
+  };
+}
+
 function createZeroSandboxState(opts = {}) {
   const dragons = Array.isArray(opts.dragons) ? opts.dragons.map(normalizeDragonItem) : [];
   const team = Array.isArray(opts.team) ? opts.team : [];
   const badges = Array.isArray(opts.badges) ? opts.badges : [];
   const eggs = Array.isArray(opts.eggs) ? opts.eggs : [];
+
+  const npcs = Array.isArray(opts.npcs) ? opts.npcs.map(normalizeNpcItem) : [];
+  const npcSlotsUnlocked = Math.max(
+    MAX_EQUIPPED_NPC_SLOTS_DEFAULT,
+    Math.min(
+      MAX_EQUIPPED_NPC_SLOTS_CAP,
+      Math.floor(Number(opts.npcSlotsUnlocked ?? MAX_EQUIPPED_NPC_SLOTS_DEFAULT))
+    )
+  );
+  const ownedNpcIds = new Set(npcs.map((n) => Number(n.id)));
+  const equippedNpcs = Array.isArray(opts.equippedNpcs)
+    ? opts.equippedNpcs
+        .map(Number)
+        .filter((id) => Number.isFinite(id) && ownedNpcIds.has(id))
+        .slice(0, npcSlotsUnlocked)
+    : [];
+  const maxNpcId = npcs.reduce((m, n) => Math.max(m, Number(n?.id || 0)), 0);
 
   const bracelets = {
     common_bracelet: 0,
@@ -354,6 +445,10 @@ function createZeroSandboxState(opts = {}) {
     Number(bracelets[opts.equippedBracelet] || 0) > 0;
 
   const maxDragonId = dragons.reduce((m, d) => Math.max(m, Number(d?.id || 0)), 0);
+  const cashVal = Number.isFinite(Number(opts.cash)) ? Math.max(0, Number(opts.cash)) : 0;
+  const totalMoneyVal = Number.isFinite(Number(opts.totalMoneyEarned))
+    ? Math.max(cashVal, Number(opts.totalMoneyEarned))
+    : cashVal;
 
   const state = {
     coins: Number.isFinite(Number(opts.coins)) ? Math.max(0, Number(opts.coins)) : 0,
@@ -361,6 +456,21 @@ function createZeroSandboxState(opts = {}) {
     eventCoins: Number.isFinite(Number(opts.eventCoins))
       ? Math.max(0, Number(opts.eventCoins))
       : 0,
+    cash: cashVal,
+    totalMoneyEarned: totalMoneyVal,
+    playedTimeMs: Number.isFinite(Number(opts.playedTimeMs))
+      ? Math.max(0, Number(opts.playedTimeMs))
+      : 0,
+    lastActiveAt: Number.isFinite(Number(opts.lastActiveAt)) && Number(opts.lastActiveAt) > 0
+      ? Number(opts.lastActiveAt)
+      : Date.now(),
+    npcSlotsUnlocked,
+    npcs,
+    equippedNpcs,
+    nextNpcId: Math.max(npcs.length + 1, maxNpcId + 1, Number(opts.nextNpcId || 1)),
+    upgrades: normalizeUpgrades(opts.upgrades),
+    potions: normalizePotions(opts.potions),
+    activeBuffs: normalizeActiveBuffs(opts.activeBuffs),
     bracelets,
     equippedBracelet: hasBraceletStock ? opts.equippedBracelet : null,
     exoticPity: Number.isFinite(Number(opts.exoticPity)) ? Number(opts.exoticPity) : 0,
@@ -390,6 +500,10 @@ function createZeroSandboxState(opts = {}) {
       bread: 0,
       golden_apple: 0,
       rainbow_apple: 0,
+      devil_apple: 0,
+      mutation_charm: 0,
+      dragon_trait: 0,
+      mutation_trait: 0,
       ...(opts.items && typeof opts.items === 'object' ? opts.items : {}),
     },
     dragons,
@@ -407,6 +521,17 @@ function createFreshZeroProfile() {
     coins: 0,
     dust: 0,
     eventCoins: 0,
+    cash: 0,
+    totalMoneyEarned: 0,
+    playedTimeMs: 0,
+    lastActiveAt: Date.now(),
+    npcSlotsUnlocked: MAX_EQUIPPED_NPC_SLOTS_DEFAULT,
+    npcs: [],
+    equippedNpcs: [],
+    nextNpcId: 1,
+    upgrades: { luck: 0, money: 0 },
+    potions: { luck_potion: 0, damage_potion: 0, coin_potion: 0, trait_potion: 0 },
+    activeBuffs: {},
     points: 0,
     playerLevel: 1,
     playerXp: 0,
@@ -424,10 +549,40 @@ function createFreshZeroProfile() {
 }
 
 function buildSnapshotFromSource(src = {}) {
+  const cashVal = Number.isFinite(Number(src.cash)) ? Math.max(0, Number(src.cash)) : 0;
+  const totalMoneyVal = Number.isFinite(Number(src.totalMoneyEarned))
+    ? Math.max(cashVal, Number(src.totalMoneyEarned))
+    : cashVal;
+
   return {
     coins: Number.isFinite(Number(src.coins)) ? Math.max(0, Number(src.coins)) : 0,
     dust: Number.isFinite(Number(src.dust)) ? Math.max(0, Number(src.dust)) : 0,
     eventCoins: Number.isFinite(Number(src.eventCoins)) ? Math.max(0, Number(src.eventCoins)) : 0,
+    cash: cashVal,
+    totalMoneyEarned: totalMoneyVal,
+    playedTimeMs: Number.isFinite(Number(src.playedTimeMs))
+      ? Math.max(0, Number(src.playedTimeMs))
+      : 0,
+    lastActiveAt: Number.isFinite(Number(src.lastActiveAt)) && Number(src.lastActiveAt) > 0
+      ? Number(src.lastActiveAt)
+      : Date.now(),
+    npcSlotsUnlocked: Math.max(
+      MAX_EQUIPPED_NPC_SLOTS_DEFAULT,
+      Math.min(
+        MAX_EQUIPPED_NPC_SLOTS_CAP,
+        Math.floor(Number(src.npcSlotsUnlocked ?? MAX_EQUIPPED_NPC_SLOTS_DEFAULT))
+      )
+    ),
+    npcs: Array.isArray(src.npcs)
+      ? JSON.parse(JSON.stringify(src.npcs)).map(normalizeNpcItem)
+      : [],
+    equippedNpcs: Array.isArray(src.equippedNpcs)
+      ? JSON.parse(JSON.stringify(src.equippedNpcs)).map(Number)
+      : [],
+    nextNpcId: Number(src.nextNpcId || 1),
+    upgrades: normalizeUpgrades(src.upgrades),
+    potions: normalizePotions(src.potions),
+    activeBuffs: normalizeActiveBuffs(src.activeBuffs),
     bracelets:
       src.bracelets && typeof src.bracelets === 'object'
         ? JSON.parse(JSON.stringify(src.bracelets))
@@ -469,10 +624,12 @@ function hasMeaningfulProgress(snap) {
     Number(snap.coins || 0) > 0 ||
     Number(snap.dust || 0) > 0 ||
     Number(snap.eventCoins || 0) > 0 ||
+    Number(snap.cash || 0) > 0 ||
     Number(snap.points || 0) > 0 ||
     Number(snap.playerXp || 0) > 0 ||
     Number(snap.playerLevel || 1) > 1 ||
     (Array.isArray(snap.dragons) && snap.dragons.length > 0) ||
+    (Array.isArray(snap.npcs) && snap.npcs.length > 0) ||
     (Array.isArray(snap.eggs) && snap.eggs.length > 0)
   );
 }
@@ -569,6 +726,11 @@ function normalizeUserRecord(raw = {}, existingDb = null, userId = null) {
     coins: isTester ? TESTER_INFINITE_AMOUNT : testerBase.coins ?? 0,
     dust: isTester ? TESTER_INFINITE_AMOUNT : testerBase.dust ?? 0,
     eventCoins: isTester ? TESTER_INFINITE_AMOUNT : testerBase.eventCoins ?? 0,
+    cash: isTester ? 1e42 : testerBase.cash ?? 0,
+    totalMoneyEarned: isTester ? 1e42 : testerBase.totalMoneyEarned ?? 0,
+    npcSlotsUnlocked: isTester
+      ? MAX_EQUIPPED_NPC_SLOTS_CAP
+      : testerBase.npcSlotsUnlocked ?? MAX_EQUIPPED_NPC_SLOTS_DEFAULT,
     playerLevel: isTester ? MAX_PLAYER_LEVEL : testerBase.playerLevel ?? 1,
     playerXp: isTester ? 0 : testerBase.playerXp ?? 0,
     dragons: testerDragons,
@@ -603,6 +765,17 @@ function normalizeUserRecord(raw = {}, existingDb = null, userId = null) {
     coins: mainState.coins,
     dust: mainState.dust,
     eventCoins: mainState.eventCoins,
+    cash: mainState.cash,
+    totalMoneyEarned: mainState.totalMoneyEarned,
+    playedTimeMs: mainState.playedTimeMs,
+    lastActiveAt: mainState.lastActiveAt,
+    npcSlotsUnlocked: mainState.npcSlotsUnlocked,
+    npcs: mainState.npcs,
+    equippedNpcs: mainState.equippedNpcs,
+    nextNpcId: mainState.nextNpcId,
+    upgrades: mainState.upgrades,
+    potions: mainState.potions,
+    activeBuffs: mainState.activeBuffs,
     bracelets: mainState.bracelets,
     equippedBracelet: mainState.equippedBracelet,
     exoticPity: mainState.exoticPity,
@@ -627,16 +800,135 @@ function normalizeUserRecord(raw = {}, existingDb = null, userId = null) {
 
 function finalizeRecordBeforeSave(rec) {
   rec.totalDragonPower = computeTotalDragonPowerRaw(rec);
+  rec.totalMoneyEarned = Math.max(
+    Number(rec.totalMoneyEarned || 0),
+    Number(rec.cash || 0)
+  );
   if (rec.devProfile) {
     rec.devProfile.totalDragonPower = computeTotalDragonPowerRaw(rec.devProfile);
+    rec.devProfile.totalMoneyEarned = Math.max(
+      Number(rec.devProfile.totalMoneyEarned || 0),
+      Number(rec.devProfile.cash || 0)
+    );
   }
   if (rec.testerProfile) {
     rec.testerProfile.totalDragonPower = computeTotalDragonPowerRaw(rec.testerProfile);
+    rec.testerProfile.totalMoneyEarned = Math.max(
+      Number(rec.testerProfile.totalMoneyEarned || 0),
+      Number(rec.testerProfile.cash || 0)
+    );
   }
   if (!rec.devsMode && !rec.testerMode) {
     rec.mainBackup = buildSnapshotFromSource(rec);
   }
   return rec;
+}
+
+// --- NPC, Cash, MPS & Upgrade Helpers ---
+
+function getUserTotalMps(user) {
+  const npcs = Array.isArray(user?.npcs) ? user.npcs : [];
+  const slotCap = Math.max(
+    MAX_EQUIPPED_NPC_SLOTS_DEFAULT,
+    Math.min(
+      MAX_EQUIPPED_NPC_SLOTS_CAP,
+      Number(user?.npcSlotsUnlocked ?? MAX_EQUIPPED_NPC_SLOTS_DEFAULT)
+    )
+  );
+  const equippedIds = Array.isArray(user?.equippedNpcs)
+    ? user.equippedNpcs.map(Number).slice(0, slotCap)
+    : [];
+
+  let total = 0;
+  for (const id of equippedIds) {
+    const npcObj = npcs.find((n) => Number(n.id) === id);
+    if (npcObj) {
+      total += computeNpcMps(npcObj, user?.upgrades || {});
+    }
+  }
+  return total;
+}
+
+function syncUserActivityAndMps(userId) {
+  const now = Date.now();
+  return updateUser(userId, (u) => {
+    const prevActive = Number(u.lastActiveAt || now);
+    const deltaMs = Math.max(0, now - prevActive);
+    // Cap offline/idle accrual window per single sync to 24h for safety
+    const cappedDeltaMs = Math.min(deltaMs, 24 * 60 * 60 * 1000);
+    const elapsedSec = Math.floor(cappedDeltaMs / 1000);
+
+    u.playedTimeMs = Number(u.playedTimeMs || 0) + cappedDeltaMs;
+    u.lastActiveAt = now;
+
+    const mps = getUserTotalMps(u);
+    if (elapsedSec > 0 && mps > 0) {
+      const cashBuffMult = Number(u.activeBuffs?.cashUntil || 0) > now ? 2 : 1;
+      const earned = elapsedSec * mps * cashBuffMult;
+      u.cash = Number(u.cash || 0) + earned;
+      u.totalMoneyEarned = Math.max(
+        Number(u.totalMoneyEarned || 0),
+        Number(u.cash || 0)
+      );
+    }
+
+    u.activeBuffs = normalizeActiveBuffs(u.activeBuffs);
+    return u;
+  });
+}
+
+function addNpcToUser(userId, npcData = {}, options = {}) {
+  let createdNpc = null;
+  updateUser(userId, (u) => {
+    const list = Array.isArray(u.npcs) ? u.npcs : [];
+    const id = Number(u.nextNpcId || 1);
+    createdNpc = normalizeNpcItem({ ...npcData, id }, list.length);
+    list.push(createdNpc);
+    u.npcs = list;
+    u.nextNpcId = id + 1;
+
+    const slotCap = Math.max(
+      MAX_EQUIPPED_NPC_SLOTS_DEFAULT,
+      Math.min(
+        MAX_EQUIPPED_NPC_SLOTS_CAP,
+        Number(u.npcSlotsUnlocked ?? MAX_EQUIPPED_NPC_SLOTS_DEFAULT)
+      )
+    );
+    const equipped = Array.isArray(u.equippedNpcs) ? [...u.equippedNpcs] : [];
+    if (options.autoEquip && equipped.length < slotCap && !equipped.includes(createdNpc.id)) {
+      equipped.push(createdNpc.id);
+      u.equippedNpcs = equipped;
+    }
+    return u;
+  });
+  return createdNpc;
+}
+
+function getLuckUpgradeCost(currentLevel) {
+  const lv = Math.max(0, Math.min(MAX_LUCK_UPGRADE_LEVEL, Number(currentLevel || 0)));
+  if (lv >= MAX_LUCK_UPGRADE_LEVEL) return null;
+  const minCost = 2000; // 2K
+  const maxCost = 1e126; // 100Utg
+  const ratio = lv / MAX_LUCK_UPGRADE_LEVEL;
+  return minCost * Math.pow(maxCost / minCost, ratio);
+}
+
+function getMoneyUpgradeCost(currentLevel) {
+  const lv = Math.max(0, Math.min(MAX_MONEY_UPGRADE_LEVEL, Number(currentLevel || 0)));
+  if (lv >= MAX_MONEY_UPGRADE_LEVEL) return null;
+  const minCost = 500; // 500
+  const maxCost = 1e12; // 1Tg
+  const ratio = lv / MAX_MONEY_UPGRADE_LEVEL;
+  return minCost * Math.pow(maxCost / minCost, ratio);
+}
+
+function getEffectiveLuckMultiplier(user) {
+  const luckLv = Math.max(0, Number(user?.upgrades?.luck || 0));
+  let mult = 1 + luckLv * 0.5;
+  if (Number(user?.activeBuffs?.luckUntil || 0) > Date.now()) {
+    mult *= 2;
+  }
+  return mult;
 }
 
 function grantBetaTesterDragonOnce(userId) {
@@ -730,6 +1022,9 @@ function enableTesterMode(userId) {
     coins: TESTER_INFINITE_AMOUNT,
     dust: TESTER_INFINITE_AMOUNT,
     eventCoins: TESTER_INFINITE_AMOUNT,
+    cash: 1e42,
+    totalMoneyEarned: 1e42,
+    npcSlotsUnlocked: MAX_EQUIPPED_NPC_SLOTS_CAP,
     playerLevel: MAX_PLAYER_LEVEL,
     playerXp: 0,
     dragons: roster,
@@ -792,6 +1087,11 @@ function getMainLeaderboardEntries() {
   return Object.entries(db).map(([id, raw]) => {
     const normalized = normalizeUserRecord(raw, db, id);
     const mainSnap = normalized.mainBackup || normalized;
+    const totalMps = getUserTotalMps(mainSnap);
+    const secretCount = (Array.isArray(mainSnap.npcs) ? mainSnap.npcs : []).filter(
+      (n) => Boolean(n?.isSecret)
+    ).length;
+
     return {
       id,
       discordId: id,
@@ -799,6 +1099,13 @@ function getMainLeaderboardEntries() {
       points: Math.max(0, Number(mainSnap.points || 0)),
       dp: Math.max(0, Number(normalized.totalDragonPower || 0)),
       totalDragonPower: Math.max(0, Number(normalized.totalDragonPower || 0)),
+      mps: Math.max(0, Number(totalMps || 0)),
+      totalMoney: Math.max(
+        0,
+        Number(mainSnap.totalMoneyEarned ?? mainSnap.cash ?? 0)
+      ),
+      playedTimeMs: Math.max(0, Number(mainSnap.playedTimeMs || 0)),
+      secretCount,
     };
   });
 }
@@ -1176,6 +1483,11 @@ module.exports = {
   MAX_PLAYER_LEVEL,
   MAX_DRAGON_LEVEL,
   MAX_DRAGON_REBIRTHS,
+  MAX_LUCK_UPGRADE_LEVEL,
+  MAX_MONEY_UPGRADE_LEVEL,
+  MAX_EQUIPPED_NPC_SLOTS_DEFAULT,
+  MAX_EQUIPPED_NPC_SLOTS_CAP,
+  EXTRA_NPC_SLOT_COST_CASH,
   TESTER_INFINITE_AMOUNT,
   randInt,
   loadDB,
@@ -1192,6 +1504,12 @@ module.exports = {
   getBanStatus,
   hasCaughtSpeciesBefore,
   addDragonToUser,
+  addNpcToUser,
+  getUserTotalMps,
+  syncUserActivityAndMps,
+  getLuckUpgradeCost,
+  getMoneyUpgradeCost,
+  getEffectiveLuckMultiplier,
   computeDragonPowerValue,
   computeTotalDragonPowerRaw,
   formatDragonPower,
