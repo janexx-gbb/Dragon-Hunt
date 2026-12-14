@@ -355,6 +355,24 @@ function normalizeDragonItem(d, idx) {
 
 function normalizeNpcItem(n, idx) {
   const item = n && typeof n === 'object' ? n : {};
+  const rawTrait = item.traitId;
+  const cleanTrait =
+    rawTrait === null ||
+    rawTrait === undefined ||
+    String(rawTrait).trim() === '' ||
+    String(rawTrait).trim().toLowerCase() === 'none'
+      ? null
+      : String(rawTrait).trim();
+
+  const rawTier = item.tierKey;
+  const cleanTier =
+    rawTier === null ||
+    rawTier === undefined ||
+    String(rawTier).trim() === '' ||
+    String(rawTier).trim().toLowerCase() === 'none'
+      ? 'None'
+      : String(rawTier).trim();
+
   return {
     ...item,
     id: Number(item.id || idx + 1),
@@ -369,8 +387,8 @@ function normalizeNpcItem(n, idx) {
     mutationIds: Array.isArray(item.mutationIds)
       ? item.mutationIds.map((m) => String(m))
       : [],
-    tierKey: String(item.tierKey || 'D'),
-    traitId: String(item.traitId || 'ninja'),
+    tierKey: cleanTier,
+    traitId: cleanTrait,
     level: Math.max(1, Number(item.level || 1)),
     abilityTitle: item.abilityTitle || '',
     abilityDescription: item.abilityDescription || '',
@@ -854,7 +872,6 @@ function syncUserActivityAndMps(userId) {
   return updateUser(userId, (u) => {
     const prevActive = Number(u.lastActiveAt || now);
     const deltaMs = Math.max(0, now - prevActive);
-    // Cap offline/idle accrual window per single sync to 24h for safety
     const cappedDeltaMs = Math.min(deltaMs, 24 * 60 * 60 * 1000);
     const elapsedSec = Math.floor(cappedDeltaMs / 1000);
 
@@ -907,8 +924,8 @@ function addNpcToUser(userId, npcData = {}, options = {}) {
 function getLuckUpgradeCost(currentLevel) {
   const lv = Math.max(0, Math.min(MAX_LUCK_UPGRADE_LEVEL, Number(currentLevel || 0)));
   if (lv >= MAX_LUCK_UPGRADE_LEVEL) return null;
-  const minCost = 2000; // 2K
-  const maxCost = 1e126; // 100Utg
+  const minCost = 2000;
+  const maxCost = 1e126;
   const ratio = lv / MAX_LUCK_UPGRADE_LEVEL;
   return minCost * Math.pow(maxCost / minCost, ratio);
 }
@@ -916,8 +933,8 @@ function getLuckUpgradeCost(currentLevel) {
 function getMoneyUpgradeCost(currentLevel) {
   const lv = Math.max(0, Math.min(MAX_MONEY_UPGRADE_LEVEL, Number(currentLevel || 0)));
   if (lv >= MAX_MONEY_UPGRADE_LEVEL) return null;
-  const minCost = 500; // 500
-  const maxCost = 1e12; // 1Tg
+  const minCost = 500;
+  const maxCost = 1e12;
   const ratio = lv / MAX_MONEY_UPGRADE_LEVEL;
   return minCost * Math.pow(maxCost / minCost, ratio);
 }
