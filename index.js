@@ -76,6 +76,8 @@ const COMMAND_SHORTCUTS = {
   // Economy, NPCs & Shop
   bal: 'balance',
   s: 'shop',
+  exchange: 'shop',
+  exchangeshop: 'shop',
   inv: 'inventory',
   bag: 'inventory',
   tr: 'trade',
@@ -84,11 +86,12 @@ const COMMAND_SHORTCUTS = {
   equip: 'equip',
   eq: 'equip',
   upg: 'upgrade',
+  upgrades: 'upgrade',
   vnpc: 'npc',
   spawnpc: 'npc',
   enpc: 'npc',
   npcs: 'npc',
-  trr: 'irr',
+  trr: 'trr',
 
   // Profile, Rankings & Info
   p: 'profile',
@@ -122,6 +125,8 @@ const EXEMPT_INTERACTION_IDS = new Set([
   'duel_decline',
   'battle_accept',
   'battle_decline',
+  'vnpc_back_list',
+  'npc_inv_back',
 ]);
 
 const client = new Client({
@@ -632,7 +637,7 @@ client.on('messageCreate', async (message) => {
     }
   }
 
-  if (!isOwner) {
+  if (!isOwner && rawCommandName !== 'spawnpc') {
     const uid = String(message.author.id);
     const now = Date.now();
     const lastUsedAt = Number(userCommandCooldowns.get(uid) || 0);
