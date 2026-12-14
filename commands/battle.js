@@ -6,6 +6,39 @@ const {
 } = require('discord.js');
 const { getUser, adjustUserPoints, randInt } = require('../utils/database');
 const { buildPlayerCombatant, simulateBattle } = require('../utils/battleEngine');
+const { getDragonNpcModifiers } = require('../utils/npcDragonPerks');
+
+function applyNpcModifiersToDragon(user, dragon) {
+  const mods = getDragonNpcModifiers(user, dragon);
+  const cloned = { ...dragon };
+
+  const multStat = (val, mult) => {
+    if (typeof val === 'number' && Number.isFinite(val)) {
+      return Math.max(1, Math.round(val * mult));
+    }
+    return val;
+  };
+
+  cloned.hp = multStat(cloned.hp, mods.hpMult);
+  cloned.maxHp = multStat(cloned.maxHp, mods.hpMult);
+  cloned.atk = multStat(cloned.atk, mods.atkMult);
+  cloned.def = multStat(cloned.def, mods.defMult);
+
+  if (cloned.baseStats && typeof cloned.baseStats === 'object') {
+    cloned.baseStats = {
+      ...cloned.baseStats,
+      hp: multStat(cloned.baseStats.hp, mods.hpMult),
+      atk: multStat(cloned.baseStats.atk, mods.atkMult),
+      def: multStat(cloned.baseStats.def, mods.defMult),
+    };
+  }
+
+  cloned.npcDodgePct = mods.dodgePct;
+  cloned.npcReviveChancePct = mods.reviveChancePct;
+  cloned.npcCritChancePct = mods.critChancePct;
+
+  return cloned;
+}
 
 module.exports = {
   name: 'battle',
@@ -122,9 +155,12 @@ module.exports = {
         return;
       }
 
+      const boostedTeamA = teamA.map((d) => applyNpcModifiersToDragon(cData, d));
+      const boostedTeamB = teamB.map((d) => applyNpcModifiersToDragon(oData, d));
+
       const result = simulateBattle(
-        teamA.map(buildPlayerCombatant),
-        teamB.map(buildPlayerCombatant)
+        boostedTeamA.map(buildPlayerCombatant),
+        boostedTeamB.map(buildPlayerCombatant)
       );
 
       const winnerUser = result.winner === 'A' ? challenger : opponent;
