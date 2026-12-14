@@ -17,7 +17,6 @@ const {
   getEffectiveLuckMultiplier,
 } = require('../utils/database');
 const {
-  NPC_TIERS,
   SECRET_TAG_ICON,
   SECRET_TAG_CHANCE_PCT,
   rollNpcSpawn,
@@ -102,6 +101,11 @@ function formatTraitShort(npc) {
   return tr ? `${tr.icon} ${tr.name}` : 'None';
 }
 
+function formatTierShort(npc) {
+  const tier = getTierByQuery(npc?.tierKey);
+  return tier && tier.key !== 'None' ? tier.label : 'None';
+}
+
 function buildNpcCardEmbed(npc, user, ownerUsername) {
   const mps = computeNpcMps(npc, user?.upgrades || {});
   const isEquipped =
@@ -154,10 +158,9 @@ function buildNpcRarityInventoryView(user, username, page = 1) {
   const lines =
     slice.length > 0
       ? slice.map((npc) => {
-          const tierObj = getTierByQuery(npc.tierKey) || NPC_TIERS[0];
           const mps = computeNpcMps(npc, user?.upgrades || {});
           const eqTag = equippedSet.has(Number(npc.id)) ? '✅ ' : '';
-          return `${eqTag}\`#${npc.id}\` ${formatNpcNameLine(npc)} • Tier **${tierObj.label}** • ${formatTraitShort(npc)} • 💰 **${formatMoneySuffix(mps)}/s**`;
+          return `${eqTag}\`#${npc.id}\` ${formatNpcNameLine(npc)} • Tier **${formatTierShort(npc)}** • ${formatTraitShort(npc)} • 💰 **${formatMoneySuffix(mps)}/s**`;
         })
       : ['*Your NPC inventory is empty. Use `.spawnpc` to spawn NPCs!*'];
 
@@ -238,10 +241,9 @@ function buildViewNpcListView(user, username, page = 1, secretOnly = false) {
   const lines =
     slice.length > 0
       ? slice.map((npc) => {
-          const tierObj = getTierByQuery(npc.tierKey) || NPC_TIERS[0];
           const mps = computeNpcMps(npc, user?.upgrades || {});
           const eqTag = equippedSet.has(Number(npc.id)) ? '✅ ' : '';
-          return `${eqTag}\`#${npc.id}\` ${formatNpcNameLine(npc)} • Tier **${tierObj.label}** • ${formatTraitShort(npc)} • 💰 **${formatMoneySuffix(mps)}/s**`;
+          return `${eqTag}\`#${npc.id}\` ${formatNpcNameLine(npc)} • Tier **${formatTierShort(npc)}** • ${formatTraitShort(npc)} • 💰 **${formatMoneySuffix(mps)}/s**`;
         })
       : [
           secretOnly
@@ -330,7 +332,6 @@ async function handleSpawnNpcCommand(message) {
   const firstCreated = addNpcToUser(userId, firstRolled, { autoEquip: true });
   if (firstCreated) spawnedResults.push(firstCreated);
 
-  // Devoir Xigris: 5% chance to duplicate once (stored in inventory without auto-equipping)
   const didDuplicate =
     perks.duplicateChancePct > 0 && Math.random() * 100 < perks.duplicateChancePct;
 
@@ -348,7 +349,7 @@ async function handleSpawnNpcCommand(message) {
       mutationIds: Array.isArray(firstRolled.mutationIds)
         ? [...firstRolled.mutationIds]
         : [],
-      tierKey: firstRolled.tierKey,
+      tierKey: 'None',
       traitId: null,
       level: 1,
       abilityTitle: firstRolled.abilityTitle,
