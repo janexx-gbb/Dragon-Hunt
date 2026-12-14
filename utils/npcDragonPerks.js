@@ -2,7 +2,7 @@ const {
   MAX_EQUIPPED_NPC_SLOTS_DEFAULT,
   MAX_EQUIPPED_NPC_SLOTS_CAP,
 } = require('./database');
-const { NPC_TRAITS, getTraitByQuery } = require('../data/npcs');
+const { getTraitByQuery } = require('../data/npcs');
 
 const RARITY_SCALE = {
   COMMON: 1,
@@ -53,7 +53,7 @@ function getDragonNpcModifiers(user, dragon = {}) {
   for (const npc of equipped) {
     const baseId = String(npc.baseSpeciesId || npc.speciesId || '').toLowerCase();
     const perks = npc.perks && typeof npc.perks === 'object' ? npc.perks : {};
-    const traitObj = getTraitByQuery(npc.traitId) || NPC_TRAITS[0];
+    const traitObj = npc.traitId ? getTraitByQuery(npc.traitId) : null;
 
     if (traitObj) {
       hpPct += Number(traitObj.hpPct || 0);
@@ -84,7 +84,7 @@ function getDragonNpcModifiers(user, dragon = {}) {
       dnaTraitRollChancePct += Number(perks.dnaTraitRollChancePct || 20);
     }
     if (baseId === 'devoir_xigris') {
-      allStatsPct += Number(perks.allDragonsAllStatsPct || 150) * rarityFactor;
+      allStatsPct += Number(perks.allDragonsAllStatsPct || 75) * rarityFactor;
     }
     if (baseId === 'dexoxyz_brixy') {
       godHuntSpawnChancePct += Number(perks.godHuntSpawnChancePct || 50);
