@@ -403,12 +403,13 @@ const NPC_SPECIES = [
     baseMps: 1e12, // 1T
     rarityOrder: 7,
     chancePct: 0.2,
-    abilityTitle: 'Echoing Presence & Supremacy',
+    abilityTitle: 'Echoing Presence (Nerfed)',
     abilityDescription:
-      'Duplicates your NPC spawn when using the NPC spawn command and grants +150% to all stats scaled by rarity for your dragons.',
+      'Grants a 5% chance to duplicate your spawned NPC when using .spawnpc and grants +75% to all stats scaled by rarity for your dragons.',
     perks: {
       duplicateNpcSpawn: true,
-      allDragonsAllStatsPct: 150,
+      duplicateChancePct: 5,
+      allDragonsAllStatsPct: 75,
     },
   },
   {
@@ -630,7 +631,7 @@ function rollNpcSpawn(options = {}) {
     variantId: variant ? variant.id : null,
     mutationIds: mutations.map((m) => m.id),
     tierKey: defaultTier.key,
-    traitId: null, // Walang trait pagka-spawn
+    traitId: null, // Walang trait pagka-spawn; .trr ang magro-roll
     level: 1,
     abilityTitle: chosenDef.abilityTitle,
     abilityDescription: chosenDef.abilityDescription,
