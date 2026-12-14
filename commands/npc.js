@@ -65,7 +65,7 @@ function getEquippedNpcObjects(user) {
 
 function getEquippedSpawnPerks(user) {
   const equipped = getEquippedNpcObjects(user);
-  let extraSpawnRolls = 0;
+  let duplicateChancePct = 0;
   let forceAurora = false;
   let variantBonusPct = 0;
 
@@ -73,8 +73,12 @@ function getEquippedSpawnPerks(user) {
     const baseId = String(npc.baseSpeciesId || npc.speciesId || '').toLowerCase();
     const perks = npc.perks && typeof npc.perks === 'object' ? npc.perks : {};
 
-    if (baseId === 'devoir_xigris' || perks.duplicateNpcSpawn) {
-      extraSpawnRolls += 1;
+    if (
+      baseId === 'devoir_xigris' ||
+      perks.duplicateNpcSpawn ||
+      Number(perks.duplicateChancePct || 0) > 0
+    ) {
+      duplicateChancePct += Number(perks.duplicateChancePct || 5);
     }
     if (baseId === 'galaxian_emperor' || Number(perks.npcAuroraChancePct || 0) > 0) {
       if (Math.random() * 100 < Number(perks.npcAuroraChancePct || 5)) {
@@ -87,7 +91,7 @@ function getEquippedSpawnPerks(user) {
   }
 
   return {
-    extraSpawnRolls,
+    duplicateChancePct: Math.min(50, duplicateChancePct),
     forceAurora,
     variantBonusPct,
   };
@@ -326,8 +330,11 @@ async function handleSpawnNpcCommand(message) {
   const firstCreated = addNpcToUser(userId, firstRolled, { autoEquip: true });
   if (firstCreated) spawnedResults.push(firstCreated);
 
-  // Balanced duplicate: exact duplicate copy of the first rolled NPC (no trait, no random OP reroll)
-  for (let i = 0; i < perks.extraSpawnRolls; i += 1) {
+  // Devoir Xigris: 5% chance to duplicate once (stored in inventory without auto-equipping)
+  const didDuplicate =
+    perks.duplicateChancePct > 0 && Math.random() * 100 < perks.duplicateChancePct;
+
+  if (didDuplicate) {
     const duplicateCopy = {
       speciesId: firstRolled.speciesId,
       baseSpeciesId: firstRolled.baseSpeciesId,
@@ -348,7 +355,7 @@ async function handleSpawnNpcCommand(message) {
       abilityDescription: firstRolled.abilityDescription,
       perks: firstRolled.perks || {},
     };
-    const dupCreated = addNpcToUser(userId, duplicateCopy, { autoEquip: true });
+    const dupCreated = addNpcToUser(userId, duplicateCopy, { autoEquip: false });
     if (dupCreated) spawnedResults.push(dupCreated);
   }
 
@@ -360,18 +367,17 @@ async function handleSpawnNpcCommand(message) {
   const totalMpsText = formatMoneySuffix(getUserTotalMps(updatedUser));
   const cashText = formatMoneySuffix(updatedUser.cash);
 
-  // Separate embed per spawned NPC so each has its own thumbnail picture
   const embeds = spawnedResults.map((npc, idx) => {
     const headerNote =
-      idx === 0 && perks.extraSpawnRolls > 0
-        ? '⚡ **Devoir Xigris Ability Triggered!** Duplicated spawned NPC.\n\n'
+      idx === 0 && didDuplicate
+        ? `⚡ **Devoir Xigris Ability Triggered (${perks.duplicateChancePct}% chance)!** Created 1 duplicate copy in inventory.\n\n`
         : idx > 0
-          ? '🪞 **Duplicate Copy**\n\n'
+          ? '🪞 **Duplicate Copy (Stored in Inventory)**\n\n'
           : '';
 
     const emb = new EmbedBuilder()
       .setColor(npc.isSecret ? 0xff007f : 0xf1c40f)
-      .setTitle(idx === 0 ? '✨ NPC SPAWNED!' : `✨ DUPLICATE NPC #${idx + 1}`)
+      .setTitle(idx === 0 ? '✨ NPC SPAWNED!' : '✨ DUPLICATE NPC #2')
       .setDescription(`${headerNote}${formatNpcCardBody(npc, updatedUser.upgrades || {})}`)
       .setFooter({
         text: `ID: #${npc.id} • Total MPS: ${totalMpsText}/s • Cash: ${cashText}`,
