@@ -74,7 +74,7 @@ const ITEMS_AND_POTIONS = {
     id: 'rainbow_apple',
     name: 'Rainbow Apple',
     category: 'item',
-    icon: '🍎',
+    icon: '<a:RainbowApple:1576864621615255562>',
     exchangeCostLabel: '100Dc Cash',
     exchangeCostCash: 1e38,
   },
@@ -96,7 +96,7 @@ const ITEMS_AND_POTIONS = {
   },
 };
 
-// Stackable mutations applied during .snpc / .spawnnpc or pack openings
+// Stackable mutations applied during .spawnpc or pack openings
 const NPC_MUTATIONS = [
   { id: 'wet', name: 'Wet', icon: '💧', multiplier: 2, chancePct: 20 },
   { id: 'toxic', name: 'Toxic', icon: '☣️', multiplier: 3, chancePct: 13 },
@@ -124,24 +124,24 @@ const NPC_VARIANTS = [
 
 // Tiers (.irr) - Applies to NPC Money only, single tier applied
 const NPC_TIERS = [
-  { key: 'D', label: 'D', incomeMult: 1.1, chancePct: 35, highTierConfirm: false },
-  { key: 'C', label: 'C', incomeMult: 2.5, chancePct: 20, highTierConfirm: false },
-  { key: 'B', label: 'B', incomeMult: 3, chancePct: 13, highTierConfirm: false },
-  { key: 'A', label: 'A', incomeMult: 4, chancePct: 10, highTierConfirm: false },
-  { key: 'A-', label: 'A-', incomeMult: 4.5, chancePct: 8, highTierConfirm: false },
-  { key: 'A+', label: 'A+', incomeMult: 5, chancePct: 5, highTierConfirm: false },
-  { key: 'S', label: 'S', incomeMult: 7, chancePct: 3, highTierConfirm: true },
-  { key: 'Z', label: 'Z', incomeMult: 10, chancePct: 1, highTierConfirm: true },
-  { key: '帝', label: '帝', incomeMult: 15, chancePct: 0.75, highTierConfirm: true },
-  { key: '度', label: '度', incomeMult: 20, chancePct: 0.53, highTierConfirm: true },
-  { key: '卐', label: '卐', incomeMult: 40, chancePct: 0.31, highTierConfirm: true },
-  { key: '☈', label: '☈', incomeMult: 80, chancePct: 0.15, highTierConfirm: true },
-  { key: '♅', label: '♅', incomeMult: 120, chancePct: 0.01, highTierConfirm: true },
-  { key: '∏', label: '∏', incomeMult: 250, chancePct: 0.0024, highTierConfirm: true },
-  { key: '∐', label: '∐', incomeMult: 450, chancePct: 0.0017, highTierConfirm: true },
-  { key: '⋈', label: '⋈', incomeMult: 555, chancePct: 0.0011, highTierConfirm: true },
-  { key: '∞', label: '∞', incomeMult: 777, chancePct: 0.0001, highTierConfirm: true },
-  { key: 'Σ', label: 'Σ', incomeMult: 1000, chancePct: 0.000018, highTierConfirm: true },
+  { key: 'D', label: 'D', rankIndex: 1, incomeMult: 1.1, chancePct: 35, highTierConfirm: false },
+  { key: 'C', label: 'C', rankIndex: 2, incomeMult: 2.5, chancePct: 20, highTierConfirm: false },
+  { key: 'B', label: 'B', rankIndex: 3, incomeMult: 3, chancePct: 13, highTierConfirm: false },
+  { key: 'A', label: 'A', rankIndex: 4, incomeMult: 4, chancePct: 10, highTierConfirm: false },
+  { key: 'A-', label: 'A-', rankIndex: 5, incomeMult: 4.5, chancePct: 8, highTierConfirm: false },
+  { key: 'A+', label: 'A+', rankIndex: 6, incomeMult: 5, chancePct: 5, highTierConfirm: false },
+  { key: 'S', label: 'S', rankIndex: 7, incomeMult: 7, chancePct: 3, highTierConfirm: true },
+  { key: 'Z', label: 'Z', rankIndex: 8, incomeMult: 10, chancePct: 1, highTierConfirm: true },
+  { key: '帝', label: '帝', rankIndex: 9, incomeMult: 15, chancePct: 0.75, highTierConfirm: true },
+  { key: '度', label: '度', rankIndex: 10, incomeMult: 20, chancePct: 0.53, highTierConfirm: true },
+  { key: '卐', label: '卐', rankIndex: 11, incomeMult: 40, chancePct: 0.31, highTierConfirm: true },
+  { key: '☈', label: '☈', rankIndex: 12, incomeMult: 80, chancePct: 0.15, highTierConfirm: true },
+  { key: '♅', label: '♅', rankIndex: 13, incomeMult: 120, chancePct: 0.01, highTierConfirm: true },
+  { key: '∏', label: '∏', rankIndex: 14, incomeMult: 250, chancePct: 0.0024, highTierConfirm: true },
+  { key: '∐', label: '∐', rankIndex: 15, incomeMult: 450, chancePct: 0.0017, highTierConfirm: true },
+  { key: '⋈', label: '⋈', rankIndex: 16, incomeMult: 555, chancePct: 0.0011, highTierConfirm: true },
+  { key: '∞', label: '∞', rankIndex: 17, incomeMult: 777, chancePct: 0.0001, highTierConfirm: true },
+  { key: 'Σ', label: 'Σ', rankIndex: 18, incomeMult: 1000, chancePct: 0.000018, highTierConfirm: true },
 ];
 
 // Traits (.trr) - Single trait applied
@@ -154,7 +154,7 @@ const NPC_TRAITS = [
     incomeMult: 3,
     dodgePct: 30,
     confirmReroll: false,
-    effectSummary: '3x Income • +30% Dodge in battle (stackable)',
+    effectSummary: '3x Income • +30% Dodge for your dragons (stackable from NPC passives)',
   },
   {
     id: 'sakura',
@@ -166,7 +166,7 @@ const NPC_TRAITS = [
     defPct: 10,
     hpPct: 100,
     confirmReroll: false,
-    effectSummary: '8x Income • +10% DMG, +10% DEF, +100% HP for dragon',
+    effectSummary: '8x Income • Grants +10% DMG, +10% DEF, and +100% HP to your dragons',
   },
   {
     id: 'rich',
@@ -176,7 +176,7 @@ const NPC_TRAITS = [
     incomeMult: 10,
     doubleMoneyChancePct: 15,
     confirmReroll: false,
-    effectSummary: '10x Income • Chance to double earned Cash',
+    effectSummary: '10x Income • Provides a chance to double your earned money',
   },
   {
     id: 'swordsman',
@@ -186,7 +186,7 @@ const NPC_TRAITS = [
     incomeMult: 14,
     hpPct: 50,
     confirmReroll: false,
-    effectSummary: '14x Income • +50% HP for dragon',
+    effectSummary: '14x Income • Grants +50% HP to your dragons',
   },
   {
     id: 'anonymous',
@@ -197,7 +197,7 @@ const NPC_TRAITS = [
     defPct: 35,
     hpPct: 100,
     confirmReroll: false,
-    effectSummary: '17.5x Income • +35% DEF, +100% HP for dragon',
+    effectSummary: '17.5x Income • Grants +35% DEF and +100% HP to your dragons',
   },
   {
     id: 'magnet',
@@ -208,7 +208,7 @@ const NPC_TRAITS = [
     hpPct: 100,
     secondTurnChancePct: 25,
     confirmReroll: false,
-    effectSummary: '20x Income • +100% HP & chance for second turn in battle',
+    effectSummary: '20x Income • Grants +100% HP to your dragons and a chance for a second turn in battle',
   },
   {
     id: 'cursed',
@@ -218,7 +218,7 @@ const NPC_TRAITS = [
     incomeMult: 65,
     dmgPct: 80,
     confirmReroll: true,
-    effectSummary: '65x Income • +80% DMG for dragon',
+    effectSummary: '65x Income • Grants +80% DMG to your dragons',
   },
   {
     id: 'paladin',
@@ -229,7 +229,7 @@ const NPC_TRAITS = [
     defPct: 50,
     hpPct: 500,
     confirmReroll: false,
-    effectSummary: '45x Income • +50% DEF, +500% HP for dragon',
+    effectSummary: '45x Income • Grants +50% DEF and +500% HP to your dragons',
   },
   {
     id: 'dna',
@@ -240,7 +240,7 @@ const NPC_TRAITS = [
     dmgPct: 50,
     hpPct: 200,
     confirmReroll: false,
-    effectSummary: '90x Income • +50% DMG, +200% HP for dragon',
+    effectSummary: '90x Income • Grants +50% DMG and +200% HP to your dragons',
   },
   {
     id: 'seriuma',
@@ -251,7 +251,7 @@ const NPC_TRAITS = [
     dmgPct: 100,
     hpPct: 300,
     confirmReroll: false,
-    effectSummary: '75x Income • +100% DMG, +300% HP for dragon',
+    effectSummary: '75x Income • Grants +100% DMG and +300% HP to your dragons',
   },
   {
     id: 'king_of_all',
@@ -262,7 +262,7 @@ const NPC_TRAITS = [
     dmgPct: 250,
     hpPct: 150,
     confirmReroll: false,
-    effectSummary: '100x Income • +250% DMG, +150% HP for dragon',
+    effectSummary: '100x Income • Grants +250% DMG and +150% HP to your dragons',
   },
   {
     id: 'all_seeing_eye',
@@ -273,192 +273,22 @@ const NPC_TRAITS = [
     dmgPct: 500,
     hpPct: 250,
     confirmReroll: true,
-    effectSummary: '150x Income • +500% DMG, +250% HP for dragon',
+    effectSummary: '150x Income • Grants +500% DMG and +250% HP to your dragons',
   },
 ];
 
-// 11 Core NPCs + Special Forms
+// 11 Core NPCs + Special Forms (ordered highest rarity/MPS first for inventory ordering)
 const NPC_SPECIES = [
-  {
-    id: 'kazelor_sivux',
-    name: 'Kazelor Sivux',
-    icon: '<:Kazelor:1581477012542062825>',
-    baseMps: 1e3, // 1K
-    chancePct: 40,
-    abilityTitle: 'Godward Crest',
-    abilityDescription:
-      'Grants +10% to all stats for your equipped GOD-rarity dragon. Applies exclusively to your own dragon.',
-    perks: {
-      godAllStatsPct: 10,
-    },
-  },
-  {
-    id: 'veruu_phlanax',
-    name: 'Veruu Phlanax',
-    icon: '<:Veruu:1581477009547071649>',
-    baseMps: 20e3, // 20K
-    chancePct: 25,
-    abilityTitle: 'Aegis Bastion',
-    abilityDescription:
-      'Grants +40% DEF to your equipped dragon. Applies exclusively to your own dragon.',
-    perks: {
-      allDragonsDefPct: 40,
-    },
-  },
-  {
-    id: 'emperial_knight',
-    name: 'Emperial Knight',
-    icon: '<:Emperialknight:1581477006745407550>',
-    baseMps: 1e6, // 1M
-    chancePct: 18,
-    abilityTitle: 'Imperial Revival',
-    abilityDescription:
-      'Grants a 30% chance to revive your dragon during battle. Applies exclusively to your own dragon.',
-    perks: {
-      reviveChancePct: 30,
-    },
-  },
-  {
-    id: 'draxonids_envy',
-    name: 'Draxonids Envy',
-    icon: '<:Draxonids:1581477004249927741>',
-    baseMps: 300e6, // 300M
-    chancePct: 6,
-    abilityTitle: 'Envious Vitality',
-    abilityDescription:
-      'Grants +100% HP and +40% DMG to your equipped dragon. Applies exclusively to your own dragon.',
-    perks: {
-      allDragonsHpPct: 100,
-      allDragonsDmgPct: 40,
-    },
-  },
-  {
-    id: 'kulto_sepibin',
-    name: 'Kulto Sepibin',
-    icon: '<:Sepibin:1581477001833877535>',
-    baseMps: 15e9, // 15B
-    chancePct: 1,
-    abilityTitle: 'Cultist Fortune',
-    abilityDescription:
-      'Provides x5 Reroll Luck and x10 Tier Reroll Luck, while granting +50% to all stats for your dragon.',
-    perks: {
-      rerollLuckMult: 5,
-      tierRerollLuckMult: 10,
-      allDragonsAllStatsPct: 50,
-    },
-  },
-  {
-    id: 'legion_warrior',
-    name: 'Legion Warrior',
-    icon: '<:Legionwarlord:1581476999501975622>',
-    baseMps: 350e9, // 350B
-    chancePct: 0.7,
-    abilityTitle: 'Legion Might & Genetics',
-    abilityDescription:
-      'Grants +100% DMG and +50% DEF to your dragon, plus a 20% chance to roll DNA traits while equipped.',
-    perks: {
-      allDragonsDmgPct: 100,
-      allDragonsDefPct: 50,
-      dnaTraitRollChancePct: 20,
-    },
-  },
-  {
-    id: 'devoir_xigris',
-    name: 'Devoir Xigris',
-    icon: '<:Devoir:1581476996498854099>',
-    baseMps: 1e12, // 1T
-    chancePct: 0.2,
-    abilityTitle: 'Echoing Presence & Supremacy',
-    abilityDescription:
-      'Duplicates NPC spawns when using the NPC spawn command and grants +150% to all stats for your dragon.',
-    perks: {
-      duplicateNpcSpawn: true,
-      allDragonsAllStatsPct: 150,
-    },
-  },
-  {
-    id: 'dexoxyz_brixy',
-    name: 'Dexoxyz Brixy',
-    icon: '<:Dexoxyz:1581476993692864532>',
-    baseMps: 500e12, // 500T
-    chancePct: 0.8,
-    abilityTitle: 'Godspawn & Prismatic Sheen',
-    abilityDescription:
-      'Gives a 50% chance to spawn a GOD-rarity dragon during Dragon Hunt and grants +15% Shiny mutation affinity on your dragon while equipped.',
-    perks: {
-      godHuntSpawnChancePct: 50,
-      shinyDragonBoostPct: 15,
-    },
-  },
-  {
-    id: 'fire_spirit',
-    name: 'Fire Spirit',
-    icon: '<:Firespirit:1580952767915360277>',
-    baseMps: 5e15, // 5Qd
-    chancePct: 0.01,
-    abilityTitle: 'Cinder Surge & Evasion',
-    abilityDescription:
-      'Grants a 20% chance to max-level a dragon during Dragon Hunt and a 40% dodge chance during battle. Special forms (XY / ZY) add +30% base money.',
-    perks: {
-      maxLevelHuntChancePct: 20,
-      battleDodgePct: 40,
-    },
-    subForms: [
-      {
-        id: 'fire_spirit_xy',
-        name: 'Fire Spirit XY',
-        icon: '<:Firespirit:1580952767915360277>',
-        chancePct: 10,
-        moneyBonusPct: 30,
-      },
-      {
-        id: 'fire_spirit_zy',
-        name: 'Fire Spirit ZY',
-        icon: '<:Firespirit:1580952767915360277>',
-        chancePct: 10,
-        moneyBonusPct: 30,
-      },
-    ],
-  },
-  {
-    id: 'galaxian_emperor',
-    name: 'Galaxian Emperor',
-    icon: '<:Galaxianemperor:1580952625161965708>',
-    baseMps: 100e15, // 100Qd
-    chancePct: 0.0057,
-    abilityTitle: 'Astral Crown & God Sovereign',
-    abilityDescription:
-      'Gives a 5% chance for newly obtained NPCs to gain the Aurora variant and grants +200% to all GOD-rarity dragon stats. Special sovereign forms add extra base money.',
-    perks: {
-      npcAuroraChancePct: 5,
-      godAllStatsPct: 200,
-    },
-    subForms: [
-      {
-        id: 'demonlord_galaxian_emperor',
-        name: 'Demonlord Galaxian Emperor',
-        icon: '<:DLgalaxianemperor:1581954285917311086>',
-        chancePct: 10,
-        moneyBonusPct: 40,
-      },
-      {
-        id: 'primordial_galaxian_emperor',
-        name: 'Primordial Galaxian Emperor',
-        icon: '<:PDgalaxianemperor:1581954345698861096>',
-        chancePct: 5,
-        moneyBonusPct: 65,
-      },
-    ],
-  },
   {
     id: 'dragon_mez',
     name: 'Dragon Mez',
     icon: '<:DragonMez:1580952620258828298>',
     baseMps: 10e18, // 10Qi
+    rarityOrder: 11,
     chancePct: 0.0011,
     abilityTitle: 'Draconic Overlord & Bloodfire Blessing',
     abilityDescription:
-      'Increases variant chance by +50% during NPC spawns, grants +400% to all stats scaled by dragon rarity, adds +20% Critical Chance and +50% Duel Dodge, and bestows Blood Fire Blessing (+1000% HP scaled by dragon rarity) to your dragons.',
+      'Increases variant chance by +50% during NPC spawns, grants +400% to all stats scaled by dragon rarity, adds +20% Critical Chance and +50% Duel Dodge, and bestows Blood Fire Blessing (+1000% HP scaled by dragon rarity) exclusively to your dragons.',
     perks: {
       variantSpawnBonusPct: 50,
       rarityScaledAllStatsPct: 400,
@@ -471,6 +301,7 @@ const NPC_SPECIES = [
         id: 'dragon_king_mez',
         name: 'Dragon King Mez',
         icon: '<:Dragonkingmez:1581954189049860137>',
+        rarityOrder: 11.2,
         chancePct: 7,
         moneyBonusPct: 60,
       },
@@ -478,14 +309,199 @@ const NPC_SPECIES = [
         id: 'supreme_lord_dragon_mez',
         name: 'Supreme Lord Dragon Mez',
         icon: '<:Supremedragonmez:1581954226639208488>',
+        rarityOrder: 11.4,
         chancePct: 1,
         moneyBonusPct: 80,
       },
     ],
   },
+  {
+    id: 'galaxian_emperor',
+    name: 'Galaxian Emperor',
+    icon: '<:Galaxianemperor:1580952625161965708>',
+    baseMps: 100e15, // 100Qd
+    rarityOrder: 10,
+    chancePct: 0.0057,
+    abilityTitle: 'Astral Crown & God Sovereign',
+    abilityDescription:
+      'Grants a 5% chance for newly obtained NPCs to gain the Aurora variant and provides +200% to all stats scaled by rarity for your God-rarity dragons.',
+    perks: {
+      npcAuroraChancePct: 5,
+      godAllStatsPct: 200,
+    },
+    subForms: [
+      {
+        id: 'demonlord_galaxian_emperor',
+        name: 'Demonlord Galaxian Emperor',
+        icon: '<:DLgalaxianemperor:1581954285917311086>',
+        rarityOrder: 10.2,
+        chancePct: 10,
+        moneyBonusPct: 40,
+      },
+      {
+        id: 'primordial_galaxian_emperor',
+        name: 'Primordial Galaxian Emperor',
+        icon: '<:PDgalaxianemperor:1581954345698861096>',
+        rarityOrder: 10.4,
+        chancePct: 5,
+        moneyBonusPct: 65,
+      },
+    ],
+  },
+  {
+    id: 'fire_spirit',
+    name: 'Fire Spirit',
+    icon: '<:Firespirit:1580952767915360277>',
+    baseMps: 5e15, // 5Qd
+    rarityOrder: 9,
+    chancePct: 0.01,
+    abilityTitle: 'Cinder Surge & Evasion',
+    abilityDescription:
+      'Grants a 20% chance to max-level a dragon during Dragon Hunt and provides a 40% dodge rate for your dragons during battle.',
+    perks: {
+      maxLevelHuntChancePct: 20,
+      battleDodgePct: 40,
+    },
+    subForms: [
+      {
+        id: 'fire_spirit_xy',
+        name: 'Fire Spirit XY',
+        icon: '<:Firespirit:1580952767915360277>',
+        rarityOrder: 9.2,
+        chancePct: 10,
+        moneyBonusPct: 30,
+      },
+      {
+        id: 'fire_spirit_zy',
+        name: 'Fire Spirit ZY',
+        icon: '<:Firespirit:1580952767915360277>',
+        rarityOrder: 9.2,
+        chancePct: 10,
+        moneyBonusPct: 30,
+      },
+    ],
+  },
+  {
+    id: 'dexoxyz_brixy',
+    name: 'Dexoxyz Brixy',
+    icon: '<:Dexoxyz:1581476993692864532>',
+    baseMps: 500e12, // 500T
+    rarityOrder: 8,
+    chancePct: 0.8,
+    abilityTitle: 'Godspawn & Prismatic Sheen',
+    abilityDescription:
+      'Grants a 50% chance to spawn a God-rarity dragon during Dragon Hunt and provides a 15% Shiny mutation chance for your dragons while equipped.',
+    perks: {
+      godHuntSpawnChancePct: 50,
+      shinyDragonBoostPct: 15,
+    },
+  },
+  {
+    id: 'devoir_xigris',
+    name: 'Devoir Xigris',
+    icon: '<:Devoir:1581476996498854099>',
+    baseMps: 1e12, // 1T
+    rarityOrder: 7,
+    chancePct: 0.2,
+    abilityTitle: 'Echoing Presence & Supremacy',
+    abilityDescription:
+      'Duplicates your NPC spawn when using the NPC spawn command and grants +150% to all stats scaled by rarity for your dragons.',
+    perks: {
+      duplicateNpcSpawn: true,
+      allDragonsAllStatsPct: 150,
+    },
+  },
+  {
+    id: 'legion_warrior',
+    name: 'Legion Warrior',
+    icon: '<:Legionwarlord:1581476999501975622>',
+    baseMps: 350e9, // 350B
+    rarityOrder: 6,
+    chancePct: 0.7,
+    abilityTitle: 'Legion Might & Genetics',
+    abilityDescription:
+      'Grants +100% DMG and +50% DEF to your dragons, plus a 20% chance to roll DNA traits while this NPC is equipped.',
+    perks: {
+      allDragonsDmgPct: 100,
+      allDragonsDefPct: 50,
+      dnaTraitRollChancePct: 20,
+    },
+  },
+  {
+    id: 'kulto_sepibin',
+    name: 'Kulto Sepibin',
+    icon: '<:Sepibin:1581477001833877535>',
+    baseMps: 15e9, // 15B
+    rarityOrder: 5,
+    chancePct: 1,
+    abilityTitle: 'Cultist Fortune',
+    abilityDescription:
+      'Provides x5 Reroll Luck and x10 Tier Reroll Luck, while granting +50% to all stats scaled by rarity for your dragons.',
+    perks: {
+      rerollLuckMult: 5,
+      tierRerollLuckMult: 10,
+      allDragonsAllStatsPct: 50,
+    },
+  },
+  {
+    id: 'draxonids_envy',
+    name: 'Draxonids Envy',
+    icon: '<:Draxonids:1581477004249927741>',
+    baseMps: 300e6, // 300M
+    rarityOrder: 4,
+    chancePct: 6,
+    abilityTitle: 'Envious Vitality',
+    abilityDescription:
+      'Grants +100% HP and +40% DMG to your dragons.',
+    perks: {
+      allDragonsHpPct: 100,
+      allDragonsDmgPct: 40,
+    },
+  },
+  {
+    id: 'emperial_knight',
+    name: 'Emperial Knight',
+    icon: '<:Emperialknight:1581477006745407550>',
+    baseMps: 1e6, // 1M
+    rarityOrder: 3,
+    chancePct: 18,
+    abilityTitle: 'Imperial Revival',
+    abilityDescription:
+      'Grants a 30% chance to revive your dragon during battle.',
+    perks: {
+      reviveChancePct: 30,
+    },
+  },
+  {
+    id: 'veruu_phlanax',
+    name: 'Veruu Phlanax',
+    icon: '<:Veruu:1581477009547071649>',
+    baseMps: 20e3, // 20K
+    rarityOrder: 2,
+    chancePct: 25,
+    abilityTitle: 'Aegis Bastion',
+    abilityDescription:
+      'Grants +40% DEF across all of your dragons.',
+    perks: {
+      allDragonsDefPct: 40,
+    },
+  },
+  {
+    id: 'kazelor_sivux',
+    name: 'Kazelor Sivux',
+    icon: '<:Kazelor:1581477012542062825>',
+    baseMps: 1e3, // 1K
+    rarityOrder: 1,
+    chancePct: 40,
+    abilityTitle: 'Godward Crest',
+    abilityDescription:
+      'Grants +10% to all stats scaled by rarity for your God-rarity dragons.',
+    perks: {
+      godAllStatsPct: 10,
+    },
+  },
 ];
 
-// Expanded catalog including special forms for lookup & admin/inventory display
 const ALL_NPC_DEFINITIONS = (() => {
   const list = [];
   for (const base of NPC_SPECIES) {
@@ -521,7 +537,6 @@ function weightedPick(entries, luckMultiplier = 1, boostRare = false) {
     const baseWeight = Math.max(0.000001, Number(item.chancePct || 1));
     let weight = baseWeight;
     if (boostRare && safeLuck > 1) {
-      // Lower chancePct items benefit more from Luck multiplier
       const rarityFactor = Math.min(25, Math.pow(100 / Math.max(0.001, baseWeight), 0.25));
       weight = baseWeight * (1 + (safeLuck - 1) * (rarityFactor * 0.2));
     } else if (safeLuck !== 1 && baseWeight < 20) {
@@ -551,10 +566,8 @@ function rollNpcSpawn(options = {}) {
   const forceAurora = Boolean(options.forceAurora);
   const variantBonusPct = Number(options.variantBonusPct || 0);
 
-  // 1. Pick base NPC
-  const baseNpc = weightedPick(NPC_SPECIES, luckMult, true) || NPC_SPECIES[0];
+  const baseNpc = weightedPick(NPC_SPECIES, luckMult, true) || NPC_SPECIES[NPC_SPECIES.length - 1];
 
-  // 2. Check sub-form (e.g., Fire Spirit XY/ZY, Galaxian Emperor forms, Dragon Mez forms)
   let chosenDef = {
     ...baseNpc,
     baseId: baseNpc.id,
@@ -580,10 +593,8 @@ function rollNpcSpawn(options = {}) {
     }
   }
 
-  // 3. Secret tag (0.1% chance)
   const isSecret = chanceRollPct(SECRET_TAG_CHANCE_PCT);
 
-  // 4. Variant (single, non-stackable)
   let variant = null;
   if (forceAurora) {
     variant = NPC_VARIANTS.find((v) => v.id === 'aurora') || null;
@@ -597,7 +608,6 @@ function rollNpcSpawn(options = {}) {
     }
   }
 
-  // 5. Mutations (stackable)
   const mutations = [];
   const mutChanceMult = 1 + (luckMult - 1) * 0.2;
   for (const m of NPC_MUTATIONS) {
@@ -606,7 +616,6 @@ function rollNpcSpawn(options = {}) {
     }
   }
 
-  // 6. Default Tier (D) and Trait (Ninja)
   const defaultTier = NPC_TIERS[0];
   const defaultTrait = NPC_TRAITS[0];
 
@@ -616,6 +625,7 @@ function rollNpcSpawn(options = {}) {
     name: chosenDef.name,
     icon: chosenDef.icon,
     baseMps: chosenDef.baseMps,
+    rarityOrder: Number(chosenDef.rarityOrder || 1),
     moneyBonusPct: Number(chosenDef.moneyBonusPct || 0),
     isSecret,
     variantId: variant ? variant.id : null,
@@ -675,10 +685,11 @@ function getTierByQuery(query) {
 function computeNpcMps(npcInstance, userUpgrades = {}) {
   const def =
     getNpcDefinitionByQuery(npcInstance?.speciesId || npcInstance?.name) ||
-    ALL_NPC_DEFINITIONS[0];
+    ALL_NPC_DEFINITIONS[ALL_NPC_DEFINITIONS.length - 1];
 
   const baseMps = Number(npcInstance?.baseMps ?? def?.baseMps ?? 1000);
-  const subFormBonusMult = 1 + Number(npcInstance?.moneyBonusPct ?? def?.moneyBonusPct ?? 0) / 100;
+  const subFormBonusMult =
+    1 + Number(npcInstance?.moneyBonusPct ?? def?.moneyBonusPct ?? 0) / 100;
   const level = Math.max(1, Number(npcInstance?.level || 1));
   const levelMult = 1 + (level - 1) * 0.05;
 
@@ -691,12 +702,10 @@ function computeNpcMps(npcInstance, userUpgrades = {}) {
     return acc * (mObj ? Number(mObj.multiplier || 1) : 1);
   }, 1);
 
-  const tierObj =
-    NPC_TIERS.find((t) => t.key === npcInstance?.tierKey) || NPC_TIERS[0];
+  const tierObj = NPC_TIERS.find((t) => t.key === npcInstance?.tierKey) || NPC_TIERS[0];
   const tierMult = Number(tierObj?.incomeMult || 1);
 
-  const traitObj =
-    NPC_TRAITS.find((tr) => tr.id === npcInstance?.traitId) || NPC_TRAITS[0];
+  const traitObj = NPC_TRAITS.find((tr) => tr.id === npcInstance?.traitId) || NPC_TRAITS[0];
   const traitMult = Number(traitObj?.incomeMult || 1);
 
   const moneyUpgrades = Math.max(0, Number(userUpgrades?.money || 0));
@@ -714,50 +723,65 @@ function computeNpcMps(npcInstance, userUpgrades = {}) {
   );
 }
 
-function formatNpcDisplayName(npcInstance) {
+function formatNpcNameLine(npcInstance) {
   const def =
     getNpcDefinitionByQuery(npcInstance?.speciesId || npcInstance?.name) ||
-    ALL_NPC_DEFINITIONS[0];
+    ALL_NPC_DEFINITIONS[ALL_NPC_DEFINITIONS.length - 1];
   const name = npcInstance?.name || def.name;
   const secretPrefix = npcInstance?.isSecret ? `${SECRET_TAG_ICON} ` : '';
 
-  const badges = [];
+  const icons = [];
   if (npcInstance?.variantId) {
     const vObj = NPC_VARIANTS.find((v) => v.id === npcInstance.variantId);
-    if (vObj) badges.push(`${vObj.icon} ${vObj.name}`);
+    if (vObj) icons.push(vObj.icon);
   }
   if (Array.isArray(npcInstance?.mutationIds) && npcInstance.mutationIds.length > 0) {
     for (const mId of npcInstance.mutationIds) {
       const mObj = NPC_MUTATIONS.find((m) => m.id === mId);
-      if (mObj) badges.push(`${mObj.icon} ${mObj.name}`);
+      if (mObj) icons.push(mObj.icon);
     }
   }
 
-  const badgeStr = badges.length > 0 ? ` [${badges.join(' • ')}]` : '';
-  return `${secretPrefix}**${name}**${badgeStr}`;
+  const iconSuffix = icons.length > 0 ? ` ${icons.join(' ')}` : '';
+  return `${secretPrefix}**${name}**${iconSuffix}`.trim();
 }
 
-function formatNpcProfileText(npcInstance, userUpgrades = {}) {
+function formatNpcDisplayName(npcInstance) {
+  return formatNpcNameLine(npcInstance);
+}
+
+function getNpcImageUrl(npcInstance) {
   const def =
     getNpcDefinitionByQuery(npcInstance?.speciesId || npcInstance?.name) ||
-    ALL_NPC_DEFINITIONS[0];
-  const icon = npcInstance?.icon || def.icon;
+    ALL_NPC_DEFINITIONS[ALL_NPC_DEFINITIONS.length - 1];
+  const iconStr = String(npcInstance?.icon || def?.icon || '');
+  const match = iconStr.match(/^<(a)?:\w+:(\d+)>$/);
+  if (!match) return null;
+  const ext = match[1] ? 'gif' : 'png';
+  return `https://cdn.discordapp.com/emojis/${match[2]}.${ext}?size=512&quality=lossless`;
+}
+
+function formatNpcCardBody(npcInstance, userUpgrades = {}) {
+  const def =
+    getNpcDefinitionByQuery(npcInstance?.speciesId || npcInstance?.name) ||
+    ALL_NPC_DEFINITIONS[ALL_NPC_DEFINITIONS.length - 1];
   const traitObj =
     NPC_TRAITS.find((tr) => tr.id === npcInstance?.traitId) || NPC_TRAITS[0];
   const tierObj =
     NPC_TIERS.find((t) => t.key === npcInstance?.tierKey) || NPC_TIERS[0];
   const mps = computeNpcMps(npcInstance, userUpgrades);
-  const lvl = Math.max(1, Number(npcInstance?.level || 1));
+  const abilityDesc =
+    npcInstance?.abilityDescription ||
+    def?.abilityDescription ||
+    'Grants passive stat and combat effects exclusively to your dragons.';
 
   return (
-    `Name: ${formatNpcDisplayName(npcInstance)}\n` +
+    `Name: ${formatNpcNameLine(npcInstance)}\n` +
     `Traits: ${traitObj.icon} **${traitObj.name}**\n` +
     `Tier: **${tierObj.label}**\n` +
-    `Level: **${lvl}**\n` +
     `Mps: 💰 **${formatMoneySuffix(mps)}/s**\n\n` +
-    `${icon}\n\n` +
-    `**Ability**\n` +
-    `${npcInstance?.abilityDescription || def.abilityDescription}`
+    `Ability\n` +
+    `${abilityDesc}`
   );
 }
 
@@ -783,6 +807,8 @@ module.exports = {
   getTraitByQuery,
   getTierByQuery,
   computeNpcMps,
+  formatNpcNameLine,
   formatNpcDisplayName,
-  formatNpcProfileText,
+  getNpcImageUrl,
+  formatNpcCardBody,
 };
