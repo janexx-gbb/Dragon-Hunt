@@ -14,6 +14,7 @@ const {
   updateUser,
   findUserByUserCode,
   addDragonToUser,
+  addNpcToUser,
   getRankInfo,
   wipeAllUsersDB,
   getBotMaintenance,
@@ -22,6 +23,16 @@ const {
   disableTesterMode,
   formatDragonPower,
 } = require('../utils/database');
+const { formatMoneySuffix, parseMoneyInput } = require('../utils/moneyFormat');
+const {
+  ITEMS_AND_POTIONS,
+  getNpcDefinitionByQuery,
+  getVariantByQuery,
+  getTraitByQuery,
+  getTierByQuery,
+  computeNpcMps,
+  formatNpcDisplayName,
+} = require('../data/npcs');
 const {
   RARITIES,
   DRAGONS,
@@ -62,12 +73,6 @@ const DEV_MUTATION_STYLES = [
     label: '✨ Shiny Stats (+20%)',
     options: { lunar: false, shiny: true },
   },
-  // Halimbawa kapag magdadagdag ka ng bagong mutation:
-  // {
-  //   key: 'eclipse',
-  //   label: '🌑 Stats',
-  //   options: { lunar: false, shiny: false, mutation: 'eclipse' },
-  // },
 ];
 
 const ADMIN_RARITY_WEIGHT = {
@@ -103,6 +108,17 @@ function createZeroDevProfile(discordId) {
     coins: 0,
     dust: 0,
     eventCoins: 0,
+    cash: 0,
+    totalMoneyEarned: 0,
+    playedTimeMs: 0,
+    lastActiveAt: Date.now(),
+    npcSlotsUnlocked: 4,
+    npcs: [],
+    equippedNpcs: [],
+    nextNpcId: 1,
+    upgrades: { luck: 0, money: 0 },
+    potions: { luck_potion: 0, damage_potion: 0, coin_potion: 0, trait_potion: 0 },
+    activeBuffs: {},
     points: 0,
     totalDragonPower: 0,
     playerLevel: 1,
@@ -635,6 +651,119 @@ function parseGiveDragonArgs(rawTokens) {
   };
 }
 
+/**
+ * Parses: .admin add npc <npc name> <set variant> <set trait> <set tier> <set lvl> @user
+ * Also supports extra/stackable mutation tokens if provided before @user, or 2-word traits/NPCs/variants.
+ */
+async function handleAdminAddNpc(message, argsAfterNpc) {
+  const mentionedUser = message.mentions.users.first();
+  if (!mentionedUser) {
+    return message.reply(
+      '❌ Missing target user! Usage: `.admin add npc <npc name> <variant|none> <trait> <tier> <lvl> @user`'
+    );
+  }
+
+  // Strip @mention tokens from argsAfterNpc
+  const tokens = argsAfterNpc.filter(
+    (tok) => !/^<@!?\d{15,22}>$/.test(String(tok || '').trim())
+  );
+
+  if (tokens.length < 5) {
+    return message.reply(
+      '❌ Usage: `.admin add npc <npc name> <variant|none> <trait> <tier> <lvl> @user`\n' +
+        'Example: `.admin add npc "Kazelor Sivux" gold ninja D 10 @user` or `.admin add npc Kazelor none ninja D 1 @user`'
+    );
+  }
+
+  // Last token should be level
+  const lvlToken = String(tokens[tokens.length - 1] || '').trim();
+  const level = Math.floor(Number(lvlToken));
+  if (!Number.isFinite(level) || level < 1 || level > 10000) {
+    return message.reply(`❌ Invalid NPC level \`${lvlToken}\`. Enter a level of at least \`1\`.`);
+  }
+
+  // Second-to-last token should be tier
+  const tierToken = String(tokens[tokens.length - 2] || '').trim();
+  const tierObj = getTierByQuery(tierToken);
+  if (!tierObj) {
+    return message.reply(
+      `❌ Invalid NPC tier \`${tierToken}\`. Examples: \`D\`, \`C\`, \`B\`, \`A\`, \`A-\`, \`A+\`, \`S\`, \`Z\`, \`帝\`, \`度\`, \`∞\`, \`Σ\`.`
+    );
+  }
+
+  // Third-to-last token (or last 2 before tier) should be trait
+  let traitObj = getTraitByQuery(tokens[tokens.length - 3]);
+  let traitConsumed = 1;
+  if (!traitObj && tokens.length >= 6) {
+    const twoWordTrait = `${tokens[tokens.length - 4]} ${tokens[tokens.length - 3]}`;
+    const candidate = getTraitByQuery(twoWordTrait);
+    if (candidate) {
+      traitObj = candidate;
+      traitConsumed = 2;
+    }
+  }
+  if (!traitObj) {
+    return message.reply(
+      `❌ Invalid NPC trait \`${tokens[tokens.length - 3]}\`. Examples: \`ninja\`, \`sakura\`, \`rich\`, \`swordsman\`, \`cursed\`, \`paladin\`, \`dna\`, \`king of all\`, \`all seing eye\`.`
+    );
+  }
+
+  // Token before trait is variant (or 'none')
+  const variantIdx = tokens.length - 2 - traitConsumed - 1;
+  const variantToken = String(tokens[variantIdx] || '').trim();
+  const isExplicitNone = ['none', 'normal', 'default', '-'].includes(variantToken.toLowerCase());
+  const variantObj = isExplicitNone ? null : getVariantByQuery(variantToken);
+  if (!isExplicitNone && !variantObj) {
+    return message.reply(
+      `❌ Invalid NPC variant \`${variantToken}\`. Use \`none\` or one of: \`gold\`, \`diamond\`, \`shiny\`, \`emerald\`, \`rainbow\`, \`immortal\`.`
+    );
+  }
+
+  // Remaining front tokens are the NPC name
+  const npcNameTokens = tokens.slice(0, variantIdx);
+  const npcNameQuery = npcNameTokens.join(' ').replace(/^["']|["']$/g, '').trim();
+  const npcDef = getNpcDefinitionByQuery(npcNameQuery);
+  if (!npcDef) {
+    return message.reply(
+      `❌ Unknown NPC \`${npcNameQuery}\`. Check the 11 NPCs (e.g., \`Kazelor Sivux\`, \`Veruu Phlanax\`, \`Emperial Knight\`, \`Draxonids Envy\`, \`Kulto Sepibin\`, \`Legion Warrior\`, \`Devoir Xigris\`, \`Dexoxyz Brixy\`, \`Fire Spirit\`, \`Galaxian Emperor\`, \`Dragon Mez\`).`
+    );
+  }
+
+  const targetUser = getUser(mentionedUser.id);
+  const createdNpc = addNpcToUser(
+    mentionedUser.id,
+    {
+      speciesId: npcDef.id,
+      baseSpeciesId: npcDef.baseId || npcDef.id,
+      name: npcDef.name,
+      icon: npcDef.icon,
+      baseMps: npcDef.baseMps,
+      moneyBonusPct: npcDef.moneyBonusPct || 0,
+      isSecret: false,
+      variantId: variantObj ? variantObj.id : null,
+      mutationIds: [],
+      tierKey: tierObj.key,
+      traitId: traitObj.id,
+      level,
+      abilityTitle: npcDef.abilityTitle,
+      abilityDescription: npcDef.abilityDescription,
+      perks: npcDef.perks || {},
+    },
+    { autoEquip: true }
+  );
+
+  const mps = computeNpcMps(createdNpc, targetUser.upgrades || {});
+  const displayName = formatNpcDisplayName(createdNpc);
+
+  return message.reply(
+    `✅ Added NPC ${createdNpc.icon} ${displayName} (\`#${createdNpc.id}\`) to **${mentionedUser.username}** (\`User ID: ${targetUser.userCode}\`)!\n` +
+      `• **Variant:** ${variantObj ? `${variantObj.icon} **${variantObj.name}**` : '*None*'}\n` +
+      `• **Trait:** ${traitObj.icon} **${traitObj.name}**\n` +
+      `• **Tier:** **${tierObj.label}** • **Level:** **${level}**\n` +
+      `• **Computed MPS:** 💰 **${formatMoneySuffix(mps)}/s**`
+  );
+}
+
 async function handleDevReleaseCommands(message, rootCmd, args, client) {
   if (!isAuthorizedAdmin(message)) {
     return message.reply('❌ Only the bot owner can use this command.');
@@ -663,7 +792,7 @@ async function handleDevReleaseCommands(message, rootCmd, args, client) {
           `• \`.devaddrarity <KEY> <Name> <hexColor> <emojiNameOrId> <hp> <atk> <def> <spd>\` — Add unreleased rarity + max stats preview\n` +
           `• \`.devlistunreleased\` — List queued unreleased dragons & rarities with interactive Dragon Review UI\n` +
           `• \`.devreleasebeta\` (\`.devrb\`) — Release to Beta Testers\n` +
-          `• \`.devreleasemain\` (`.devrm`) — Release to Main Public`
+          `• \`.devreleasemain\` (\`.devrm\`) — Release to Main Public`
       );
     }
 
@@ -860,7 +989,10 @@ async function handleDevReleaseCommands(message, rootCmd, args, client) {
         });
       }
 
-      if (interaction.isStringSelectMenu() && interaction.customId === 'dev_unreleased_dragon_select') {
+      if (
+        interaction.isStringSelectMenu() &&
+        interaction.customId === 'dev_unreleased_dragon_select'
+      ) {
         const chosenId = String(interaction.values?.[0] || '');
         const foundDragon = dragonEntries.find((d) => String(d.id) === chosenId);
         if (!foundDragon) {
@@ -992,7 +1124,7 @@ module.exports = {
   name: 'admin',
   aliases: ['adm', 'mod'],
   description:
-    'Bot owner commands for managing players, dragons, economy, points, bans, tester mode, events, cache, and maintenance',
+    'Bot owner commands for managing players, dragons, NPCs, cash, economy, points, bans, tester mode, events, cache, and maintenance',
   handleDevReleaseCommands,
   async execute(message, args, client) {
     if (!isAuthorizedAdmin(message)) {
@@ -1017,6 +1149,96 @@ module.exports = {
       return handleDevReleaseCommands(message, sub, args.slice(1), client || message.client);
     }
 
+    // .admin add npc <npc name> <set variant> <set trait> <set tier> <set lvl> @user
+    // .admin add testermode <user|7-digit-id>
+    if (sub === 'add') {
+      const feature = String(args[1] || '').toLowerCase();
+
+      if (feature === 'npc') {
+        return handleAdminAddNpc(message, args.slice(2));
+      }
+
+      if (feature === 'testermode' || feature === 'tester') {
+        const target = await resolveTargetPlayer(message, args[2]);
+        if (!target) {
+          return message.reply(
+            '❌ Usage: `.admin add testermode <username|7-digit-id>`'
+          );
+        }
+
+        const { user: updated, betaGranted } = enableTesterMode(target.discordId);
+        const betaNote = betaGranted
+          ? '• **Beta Tester Reward:** Granted **Beta Dragon** <a:Betatesters:1577456524131832029> (Shiny ✨ + Beta Badge <a:Beta:1577345546702815293>) once to main data!\n'
+          : '• **Beta Tester Reward:** Already claimed previously.\n';
+
+        return message.reply(
+          `🧪 **TESTER MODE ENABLED** for **${target.displayName}** (\`User ID: ${updated.userCode}\`)!\n` +
+            betaNote +
+            `• **Coins, Shards & Event Coins:** ∞ (Max/Infinite)\n` +
+            `• **Dragons:** All species unlocked at **Lvl.50**, **5 Rebirths**, and **Max Stats**\n` +
+            `• **Total DP:** ${formatDragonPower(updated.totalDragonPower)} *(Original data safely backed up)*`
+        );
+      }
+
+      return message.reply(
+        '❌ Usage:\n' +
+          '• `.admin add npc <npc name> <variant|none> <trait> <tier> <lvl> @user`\n' +
+          '• `.admin add testermode <user|7-digit-id>`'
+      );
+    }
+
+    // .admin remove testermode <user|7-digit-id>
+    if (sub === 'remove') {
+      const feature = String(args[1] || '').toLowerCase();
+      if (feature !== 'testermode' && feature !== 'tester') {
+        return message.reply(
+          '❌ Usage: `.admin remove testermode <user|7-digit-id>`'
+        );
+      }
+
+      const target = await resolveTargetPlayer(message, args[2]);
+      if (!target) {
+        return message.reply(
+          '❌ Usage: `.admin remove testermode <username|7-digit-id>`'
+        );
+      }
+
+      const restoredResult = disableTesterMode(target.discordId);
+      if (!restoredResult.restored) {
+        return message.reply(
+          `ℹ️ **${target.displayName}** (\`User ID: ${restoredResult.user.userCode}\`) is not currently in Tester Mode.`
+        );
+      }
+
+      return message.reply(
+        `🔄 **TESTER MODE REMOVED** for **${target.displayName}** (\`User ID: ${restoredResult.user.userCode}\`)!\n` +
+          `• Original user data has been restored (**Coins:** ${restoredResult.user.coins.toLocaleString()} | **Shards:** ${restoredResult.user.dust.toLocaleString()} | **Dragons:** ${restoredResult.user.dragons.length}).`
+      );
+    }
+
+    // .admin givecash <user|7-digit-id> <amountWithSuffix>
+    if (sub === 'givecash') {
+      const target = await resolveTargetPlayer(message, args[1]);
+      if (!target) {
+        return message.reply('❌ Usage: `.admin givecash <username|7-digit-id> <amount>` (e.g., `2Dc`, `1No`, `500K`)');
+      }
+
+      const parsedAmt = parseMoneyInput(args[2]);
+      if (parsedAmt === null || parsedAmt <= 0) {
+        return message.reply('❌ Enter a valid positive cash amount (e.g., `100K`, `5B`, `2Dc`).');
+      }
+
+      const updated = updateUser(target.discordId, (u) => {
+        u.cash = Number(u.cash || 0) + parsedAmt;
+        u.totalMoneyEarned = Math.max(Number(u.totalMoneyEarned || 0), Number(u.cash || 0));
+        return u;
+      });
+
+      return message.reply(
+        `💰 Added **+${formatMoneySuffix(parsedAmt)}** Cash to **${target.displayName}** (\`User ID: ${updated.userCode}\`). New Cash: **${formatMoneySuffix(updated.cash)}**.`
+      );
+    }
+
     // .admin account reset @user
     if (sub === 'account' && String(args?.[1] || '').toLowerCase() === 'reset') {
       const target = await resolveTargetPlayer(message, args[2]);
@@ -1034,8 +1256,10 @@ module.exports = {
         .setDescription(
           `Are you sure you want to reset **${target.displayName}** (\`${target.discordId}\`)?\n\n` +
             `• **Current Coins:** ${Number(targetRecord.coins || 0).toLocaleString()}\n` +
+            `• **Current Cash:** ${formatMoneySuffix(targetRecord.cash || 0)}\n` +
             `• **Current Shards:** ${Number(targetRecord.dust || 0).toLocaleString()}\n` +
             `• **Current Dragons:** ${Array.isArray(targetRecord.dragons) ? targetRecord.dragons.length : 0}\n` +
+            `• **Current NPCs:** ${Array.isArray(targetRecord.npcs) ? targetRecord.npcs.length : 0}\n` +
             `• **Current Rank Points:** ${Number(targetRecord.points || 0).toLocaleString()}\n\n` +
             `Click **Confirm Reset** to wipe their save data or **Cancel** to abort.`
         );
@@ -1122,31 +1346,17 @@ module.exports = {
         .setTitle('🛠️ OWNER ADMIN COMMANDS')
         .setDescription(
           `**Bot Status:** ${statusBadge} | **Release Stage:** \`${rel.releaseStage.toUpperCase()}\` | **Max SPD:** \`${MAX_SPD_STAT}\`\n\n` +
-            '• `.admin status` (`ram` / `rom`) — View RAM, ROM/disk storage, cache & uptime\n' +
-            '• `.admin clearcache` (`cc`) — Clear Discord RAM cache\n' +
-            '• `.devsmode add @user` / `.devsmode remove @user` — Separate 0-stat dev profile\n' +
-            '• `.devadddragon <id> <name> <rarity> <emojiNameOrId> [spawnChance] [hp=min-max ...]` — Add unreleased dragon + max preview (100% TPS / Lunar / Shiny)\n' +
-            '• `.devaddrarity <KEY> <Name> <hexColor> <emojiNameOrId> <hp> <atk> <def> <spd>` — Add unreleased rarity + max preview\n' +
-            '• `.devlistunreleased` — List queued unreleased dragons & rarities with interactive Dragon Review UI\n' +
-            '• `.devreleasebeta` (`.devrb`) — Release to Beta Testers (Confirm/Cancel)\n' +
-            '• `.devreleasemain` (`.devrm`) — Release to Main Public (Confirm/Cancel)\n' +
-            '• `.admin givedragon` — View the list of Dragons and their IDs\n' +
-            '• `.admin givedragon <user|7-digit-id> <dragon-id> [shiny] [lunar]` — Give a dragon to a player\n' +
-            '• `.admin givecoins <user|7-digit-id> <amount>` — Add or deduct Dragon Coins\n' +
-            '• `.admin giveshards <user|7-digit-id> <amount>` — Add or deduct Shards\n' +
-            '• `.admin setpoints <user|7-digit-id> <amount>` — Set a player\'s exact Rank Points\n' +
-            '• `.admin resetpoints <user|7-digit-id>` — Reset a player\'s Rank Points to `0`\n' +
-            '• `.admin ban <user|7-digit-id> <duration|perm> [reason]` — Bot-only ban (e.g., `1h`, `7d`, `perm`)\n' +
-            '• `.admin unban <user|7-digit-id>` — Remove a player\'s bot ban\n' +
-            '• `.admin add testermode <user|7-digit-id>` — Enable Tester Mode + grant Beta Dragon once\n' +
-            '• `.admin remove testermode <user|7-digit-id>` — Disable Tester Mode and restore original user data\n' +
-            '• `.admin account reset <user|7-digit-id>` — Reset a player\'s account data (Confirm/Cancel)\n' +
-            `• \`.admin event setduration <duration>\` — Set event duration from now (default cycle: \`${EVENT_DURATION_DAYS}d\`)\n` +
-            '• `.admin event addduration <duration>` — Add extra duration to active event\n' +
-            '• `.admin event enable` / `.admin event disable` — Toggle event active state\n' +
-            '• `.admin disable [reason]` — Disable the bot for maintenance (Owner bypasses)\n' +
-            '• `.admin enable` — Enable the bot back for all players\n' +
-            '• `.admin wiped confirm` — Wipe all user records from `players.json`'
+            '• `.admin add npc <npc name> <variant|none> <trait> <tier> <lvl> @user` — Give a custom NPC\n' +
+            '• `.admin givecash <user|7-digit-id> <amount>` — Give Cash (supports `K`..`ZHNG`, e.g., `2Dc`)\n' +
+            '• `.admin givedragon` / `.admin givedragon <user|7-digit-id> <dragon-id> [shiny] [lunar]`\n' +
+            '• `.admin givecoins <user|7-digit-id> <amount>` / `.admin giveshards <user|7-digit-id> <amount>`\n' +
+            '• `.admin setpoints <user|7-digit-id> <amount>` / `.admin resetpoints <user|7-digit-id>`\n' +
+            '• `.admin ban <user|7-digit-id> <duration|perm> [reason]` / `.admin unban <user|7-digit-id>`\n' +
+            '• `.admin add testermode <user|7-digit-id>` / `.admin remove testermode <user|7-digit-id>`\n' +
+            '• `.admin account reset <user|7-digit-id>`\n' +
+            '• `.admin status` (`ram` / `rom`) / `.admin clearcache` (`cc`)\n' +
+            `• \`.admin event setduration <duration>\` / \`addduration\` / \`enable\` / \`disable\` (\`${EVENT_DURATION_DAYS}d\`)\n` +
+            '• `.admin disable [reason]` / `.admin enable` / `.admin wiped confirm`'
         );
       return message.reply({ embeds: [helpEmbed] });
     }
@@ -1282,50 +1492,6 @@ module.exports = {
           '• `.admin event setduration <duration>` (e.g., `25d`)\n' +
           '• `.admin event addduration <duration>` (e.g., `2d`)\n' +
           '• `.admin event enable` / `.admin event disable`'
-      );
-    }
-
-    // .admin add testermode <user|7-digit-id> / .admin remove testermode <user|7-digit-id>
-    if (sub === 'add' || sub === 'remove') {
-      const feature = String(args[1] || '').toLowerCase();
-      if (feature !== 'testermode' && feature !== 'tester') {
-        return message.reply(
-          '❌ Usage: `.admin add testermode <user|7-digit-id>` or `.admin remove testermode <user|7-digit-id>`'
-        );
-      }
-
-      const target = await resolveTargetPlayer(message, args[2]);
-      if (!target) {
-        return message.reply(
-          `❌ Usage: \`.admin ${sub} testermode <username|7-digit-id>\``
-        );
-      }
-
-      if (sub === 'add') {
-        const { user: updated, betaGranted } = enableTesterMode(target.discordId);
-        const betaNote = betaGranted
-          ? '• **Beta Tester Reward:** Granted **Beta Dragon** <a:Betatesters:1577456524131832029> (Shiny ✨ + Beta Badge <a:Beta:1577345546702815293>) once to main data!\n'
-          : '• **Beta Tester Reward:** Already claimed previously.\n';
-
-        return message.reply(
-          `🧪 **TESTER MODE ENABLED** for **${target.displayName}** (\`User ID: ${updated.userCode}\`)!\n` +
-            betaNote +
-            `• **Coins, Shards & Event Coins:** ∞ (Max/Infinite)\n` +
-            `• **Dragons:** All species unlocked at **Lvl.50**, **5 Rebirths**, and **Max Stats**\n` +
-            `• **Total DP:** ${formatDragonPower(updated.totalDragonPower)} *(Original data safely backed up)*`
-        );
-      }
-
-      const restoredResult = disableTesterMode(target.discordId);
-      if (!restoredResult.restored) {
-        return message.reply(
-          `ℹ️ **${target.displayName}** (\`User ID: ${restoredResult.user.userCode}\`) is not currently in Tester Mode.`
-        );
-      }
-
-      return message.reply(
-        `🔄 **TESTER MODE REMOVED** for **${target.displayName}** (\`User ID: ${restoredResult.user.userCode}\`)!\n` +
-          `• Original user data has been restored (**Coins:** ${restoredResult.user.coins.toLocaleString()} | **Shards:** ${restoredResult.user.dust.toLocaleString()} | **Dragons:** ${restoredResult.user.dragons.length}).`
       );
     }
 
