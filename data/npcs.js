@@ -144,7 +144,7 @@ const NPC_TIERS = [
   { key: 'Σ', label: 'Σ', rankIndex: 18, incomeMult: 1000, chancePct: 0.000018, highTierConfirm: true },
 ];
 
-// Traits (.trr) - Single trait applied
+// Traits (.trr) - Single trait applied when rerolled
 const NPC_TRAITS = [
   {
     id: 'ninja',
@@ -617,7 +617,6 @@ function rollNpcSpawn(options = {}) {
   }
 
   const defaultTier = NPC_TIERS[0];
-  const defaultTrait = NPC_TRAITS[0];
 
   return {
     speciesId: chosenDef.id,
@@ -631,7 +630,7 @@ function rollNpcSpawn(options = {}) {
     variantId: variant ? variant.id : null,
     mutationIds: mutations.map((m) => m.id),
     tierKey: defaultTier.key,
-    traitId: defaultTrait.id,
+    traitId: null, // Walang trait pagka-spawn
     level: 1,
     abilityTitle: chosenDef.abilityTitle,
     abilityDescription: chosenDef.abilityDescription,
@@ -661,7 +660,7 @@ function getVariantByQuery(query) {
 
 function getTraitByQuery(query) {
   const q = String(query || '').trim().toLowerCase();
-  if (!q) return null;
+  if (!q || q === 'none') return null;
   return (
     NPC_TRAITS.find(
       (t) =>
@@ -705,8 +704,10 @@ function computeNpcMps(npcInstance, userUpgrades = {}) {
   const tierObj = NPC_TIERS.find((t) => t.key === npcInstance?.tierKey) || NPC_TIERS[0];
   const tierMult = Number(tierObj?.incomeMult || 1);
 
-  const traitObj = NPC_TRAITS.find((tr) => tr.id === npcInstance?.traitId) || NPC_TRAITS[0];
-  const traitMult = Number(traitObj?.incomeMult || 1);
+  const traitObj = npcInstance?.traitId
+    ? NPC_TRAITS.find((tr) => tr.id === npcInstance.traitId)
+    : null;
+  const traitMult = traitObj ? Number(traitObj.incomeMult || 1) : 1;
 
   const moneyUpgrades = Math.max(0, Number(userUpgrades?.money || 0));
   const moneyUpgradeMult = Math.pow(2, moneyUpgrades);
@@ -765,8 +766,9 @@ function formatNpcCardBody(npcInstance, userUpgrades = {}) {
   const def =
     getNpcDefinitionByQuery(npcInstance?.speciesId || npcInstance?.name) ||
     ALL_NPC_DEFINITIONS[ALL_NPC_DEFINITIONS.length - 1];
-  const traitObj =
-    NPC_TRAITS.find((tr) => tr.id === npcInstance?.traitId) || NPC_TRAITS[0];
+  const traitObj = npcInstance?.traitId
+    ? NPC_TRAITS.find((tr) => tr.id === npcInstance.traitId)
+    : null;
   const tierObj =
     NPC_TIERS.find((t) => t.key === npcInstance?.tierKey) || NPC_TIERS[0];
   const mps = computeNpcMps(npcInstance, userUpgrades);
@@ -775,9 +777,13 @@ function formatNpcCardBody(npcInstance, userUpgrades = {}) {
     def?.abilityDescription ||
     'Grants passive stat and combat effects exclusively to your dragons.';
 
+  const traitText = traitObj
+    ? `${traitObj.icon} **${traitObj.name}**`
+    : '**None**';
+
   return (
     `Name: ${formatNpcNameLine(npcInstance)}\n` +
-    `Traits: ${traitObj.icon} **${traitObj.name}**\n` +
+    `Traits: ${traitText}\n` +
     `Tier: **${tierObj.label}**\n` +
     `Mps: 💰 **${formatMoneySuffix(mps)}/s**\n\n` +
     `Ability\n` +
