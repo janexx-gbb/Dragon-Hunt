@@ -21,6 +21,7 @@ const {
   EGG_ICON,
   getBanStatus,
   getBotMaintenance,
+  syncUserActivityAndMps,
 } = require('./utils/database');
 const { DRAGONS, rollDragonStats } = require('./data/dragons');
 const { EVENT_COIN_ICON, recordQuestAction } = require('./utils/klauss_event');
@@ -72,7 +73,7 @@ const COMMAND_SHORTCUTS = {
   b: 'battle',
   duel: 'battle',
 
-  // Economy & Shop
+  // Economy, NPCs & Shop
   bal: 'balance',
   s: 'shop',
   inv: 'inventory',
@@ -82,6 +83,12 @@ const COMMAND_SHORTCUTS = {
   use: 'use',
   equip: 'equip',
   eq: 'equip',
+  upg: 'upgrade',
+  vnpc: 'npc',
+  spawnpc: 'npc',
+  enpc: 'npc',
+  npcs: 'npc',
+  trr: 'irr',
 
   // Profile, Rankings & Info
   p: 'profile',
@@ -507,6 +514,7 @@ client.on('guildCreate', async (guild) => {
           content:
             `**Commands & Shortcuts:**\n` +
             `• **Hunt:** \`.h\` (\`.dh\`), \`.pu\`, \`.col\`, \`.drag\` (\`.dr\`)\n` +
+            `• **NPC & Cash:** \`.spawnpc\`, \`.vnpc\`, \`.npc\`, \`.enpc\`, \`.irr\`, \`.trr\`, \`.upg\`\n` +
             `• **Shop:** \`.bal\`, \`.s\` (\`.shop\`), \`.buy\`, \`.inv\`, \`.tr\`\n` +
             `• **Battle & Info:** \`.t\` (\`.team\`), \`.j\` (\`.journey\`), \`.b\` (\`.battle\`), \`.p\`, \`.ab\`, \`.hlp\``,
           ephemeral: true,
@@ -556,6 +564,13 @@ client.on('messageCreate', async (message) => {
       }
       return;
     }
+  }
+
+  // Sync passive cash (MPS) & active played time on user activity
+  try {
+    syncUserActivityAndMps(message.author.id);
+  } catch (err) {
+    console.warn(`Failed to sync MPS/playtime for ${message.author.id}:`, err.message);
   }
 
   if (!isCommand) {
@@ -706,7 +721,7 @@ client.on('messageCreate', async (message) => {
   message.channel.send = sendAndTrack;
 
   try {
-    await command.execute(message, args, client);
+    await command.execute(message, args, client, rawCommandName);
     const isHuntCommand =
       command.name === 'dragonhunt' || ['dh', 'hunt', 'h'].includes(rawCommandName);
     await processPlayerProgression(
