@@ -26,6 +26,11 @@ const {
 const { formatMoneySuffix, parseMoneyInput } = require('../utils/moneyFormat');
 const {
   ITEMS_AND_POTIONS,
+  NPC_MUTATIONS,
+  NPC_VARIANTS,
+  NPC_TIERS,
+  NPC_TRAITS,
+  ALL_NPC_DEFINITIONS,
   getNpcDefinitionByQuery,
   getVariantByQuery,
   getTraitByQuery,
@@ -651,50 +656,511 @@ function parseGiveDragonArgs(rawTokens) {
   };
 }
 
-/**
- * Parses: .admin add npc <npc name> <set variant> <set trait> <set tier> <set lvl> @user
- * Also supports extra/stackable mutation tokens if provided before @user, or 2-word traits/NPCs/variants.
- */
-async function handleAdminAddNpc(message, argsAfterNpc) {
-  const mentionedUser = message.mentions.users.first();
-  if (!mentionedUser) {
-    return message.reply(
-      '❌ Missing target user! Usage: `.admin add npc <npc name> <variant|none> <trait> <tier> <lvl> @user`'
+// --- Interactive UI Builder for `.admin add npc` ---
+
+function buildNpcBuilderEmbed(state) {
+  const npcDef = ALL_NPC_DEFINITIONS.find((d) => d.id === state.npcId) || ALL_NPC_DEFINITIONS[0];
+  const variantObj = state.variantId
+    ? NPC_VARIANTS.find((v) => v.id === state.variantId)
+    : null;
+  const traitObj = state.traitId
+    ? NPC_TRAITS.find((t) => t.id === state.traitId)
+    : null;
+  const tierObj = state.tierKey
+    ? NPC_TIERS.find((t) => t.key === state.tierKey)
+    : NPC_TIERS[0];
+
+  const mutIds = Array.isArray(state.mutationIds) ? state.mutationIds : [];
+  const allMutSelected = mutIds.length === NPC_MUTATIONS.length && NPC_MUTATIONS.length > 0;
+  const mutText =
+    mutIds.length === 0
+      ? '*None*'
+      : allMutSelected
+        ? `**ALL (${mutIds.length}/${NPC_MUTATIONS.length})**`
+        : mutIds.map((id) => `\`${id}\``).join(', ');
+
+  const targetText = state.targetDiscordId
+    ? `<@${state.targetDiscordId}> (\`${state.targetDiscordId}\`)`
+    : '*Not set — mention `@user` or reply/type user ID*';
+
+  const previewMps = computeNpcMps(
+    {
+      speciesId: npcDef.id,
+      baseMps: npcDef.baseMps,
+      moneyBonusPct: npcDef.moneyBonusPct || 0,
+      variantId: variantObj ? variantObj.id : null,
+      mutationIds: mutIds,
+      tierKey: tierObj ? tierObj.key : 'None',
+      traitId: traitObj ? traitObj.id : null,
+      level: state.level || 1,
+    },
+    {}
+  );
+
+  return new EmbedBuilder()
+    .setColor(0x5865f2)
+    .setTitle('🛠️ ADMIN NPC BUILDER')
+    .setDescription(
+      `• **Target:** ${targetText}\n` +
+        `• **NPC ID:** \`${npcDef.id}\` (${npcDef.icon} **${npcDef.name}**)\n` +
+        `• **Variant ID:** \`${variantObj ? variantObj.id : 'none'}\` (${variantObj ? `${variantObj.icon} ${variantObj.name}` : 'None'})\n` +
+        `• **Trait ID:** \`${traitObj ? traitObj.id : 'none'}\` (${traitObj ? `${traitObj.icon} ${traitObj.name}` : 'None'})\n` +
+        `• **Tier ID:** \`${tierObj ? tierObj.key : 'None'}\`\n` +
+        `• **Mutation IDs:** ${mutText}\n` +
+        `• **Level:** \`${state.level || 1}\` • **Est. MPS:** 💰 **${formatMoneySuffix(previewMps)}/s**\n\n` +
+        `*Select a category button below to pick IDs. For Mutations, use **Select All** to apply all mutations at once.*`
+    )
+    .setFooter({ text: 'Tip: Mention @user or type a Discord/7-digit ID in chat to set target.' });
+}
+
+function buildNpcCategoryButtons(activeCategory = null) {
+  const row1 = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId('adm_npc_cat_npc')
+      .setLabel('NPC')
+      .setStyle(activeCategory === 'npc' ? ButtonStyle.Primary : ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId('adm_npc_cat_variant')
+      .setLabel('Variant')
+      .setStyle(activeCategory === 'variant' ? ButtonStyle.Primary : ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId('adm_npc_cat_trait')
+      .setLabel('Trait')
+      .setStyle(activeCategory === 'trait' ? ButtonStyle.Primary : ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId('adm_npc_cat_tier')
+      .setLabel('Tier')
+      .setStyle(activeCategory === 'tier' ? ButtonStyle.Primary : ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId('adm_npc_cat_mutation')
+      .setLabel('Mutation')
+      .setStyle(activeCategory === 'mutation' ? ButtonStyle.Primary : ButtonStyle.Secondary)
+  );
+
+  const row2 = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId('adm_npc_confirm')
+      .setLabel('Confirm Add')
+      .setStyle(ButtonStyle.Success),
+    new ButtonBuilder()
+      .setCustomId('adm_npc_reset')
+      .setLabel('Reset')
+      .setStyle(ButtonStyle.Danger)
+  );
+
+  return [row1, row2];
+}
+
+function buildNpcCategoryPickerComponents(state) {
+  const cat = state.activeCategory;
+  if (!cat) return buildNpcCategoryButtons(null);
+
+  const rows = [];
+
+  if (cat === 'npc') {
+    const perPage = 25;
+    const totalPages = Math.max(1, Math.ceil(ALL_NPC_DEFINITIONS.length / perPage));
+    const page = Math.max(1, Math.min(totalPages, state.pickerPage || 1));
+    const slice = ALL_NPC_DEFINITIONS.slice((page - 1) * perPage, page * perPage);
+
+    const menu = new StringSelectMenuBuilder()
+      .setCustomId('adm_npc_sel_npc')
+      .setPlaceholder(`Select NPC ID (Page ${page}/${totalPages})...`)
+      .addOptions(
+        slice.map((d) => ({
+          label: `${d.id}`.slice(0, 100),
+          description: `${d.name}`.slice(0, 100),
+          value: d.id,
+          default: d.id === state.npcId,
+        }))
+      );
+    rows.push(new ActionRowBuilder().addComponents(menu));
+
+    if (totalPages > 1) {
+      rows.push(
+        new ActionRowBuilder().addComponents(
+          new ButtonBuilder()
+            .setCustomId('adm_npc_pg_prev')
+            .setLabel('Prev NPCs')
+            .setStyle(ButtonStyle.Secondary)
+            .setDisabled(page <= 1),
+          new ButtonBuilder()
+            .setCustomId('adm_npc_pg_next')
+            .setLabel('Next NPCs')
+            .setStyle(ButtonStyle.Secondary)
+            .setDisabled(page >= totalPages)
+        )
+      );
+    }
+  } else if (cat === 'variant') {
+    const options = [
+      {
+        label: 'none',
+        description: 'No variant',
+        value: 'none',
+        default: !state.variantId,
+      },
+      ...NPC_VARIANTS.map((v) => ({
+        label: `${v.id}`.slice(0, 100),
+        description: `${v.name} (x${v.multiplier})`.slice(0, 100),
+        value: v.id,
+        default: state.variantId === v.id,
+      })),
+    ];
+
+    const menu = new StringSelectMenuBuilder()
+      .setCustomId('adm_npc_sel_variant')
+      .setPlaceholder('Select Variant ID...')
+      .addOptions(options.slice(0, 25));
+    rows.push(new ActionRowBuilder().addComponents(menu));
+  } else if (cat === 'trait') {
+    const options = [
+      {
+        label: 'none',
+        description: 'No trait',
+        value: 'none',
+        default: !state.traitId,
+      },
+      ...NPC_TRAITS.map((t) => ({
+        label: `${t.id}`.slice(0, 100),
+        description: `${t.name} (${t.incomeMult}x)`.slice(0, 100),
+        value: t.id,
+        default: state.traitId === t.id,
+      })),
+    ];
+
+    const menu = new StringSelectMenuBuilder()
+      .setCustomId('adm_npc_sel_trait')
+      .setPlaceholder('Select Trait ID...')
+      .addOptions(options.slice(0, 25));
+    rows.push(new ActionRowBuilder().addComponents(menu));
+  } else if (cat === 'tier') {
+    const perPage = 25;
+    const totalPages = Math.max(1, Math.ceil(NPC_TIERS.length / perPage));
+    const page = Math.max(1, Math.min(totalPages, state.pickerPage || 1));
+    const slice = NPC_TIERS.slice((page - 1) * perPage, page * perPage);
+
+    const menu = new StringSelectMenuBuilder()
+      .setCustomId('adm_npc_sel_tier')
+      .setPlaceholder(`Select Tier ID (Page ${page}/${totalPages})...`)
+      .addOptions(
+        slice.map((t) => ({
+          label: `${t.key}`.slice(0, 100),
+          description: `Multiplier: ${t.incomeMult}x`.slice(0, 100),
+          value: t.key,
+          default: (state.tierKey || 'None') === t.key,
+        }))
+      );
+    rows.push(new ActionRowBuilder().addComponents(menu));
+
+    if (totalPages > 1) {
+      rows.push(
+        new ActionRowBuilder().addComponents(
+          new ButtonBuilder()
+            .setCustomId('adm_npc_pg_prev')
+            .setLabel('Prev Tiers')
+            .setStyle(ButtonStyle.Secondary)
+            .setDisabled(page <= 1),
+          new ButtonBuilder()
+            .setCustomId('adm_npc_pg_next')
+            .setLabel('Next Tiers')
+            .setStyle(ButtonStyle.Secondary)
+            .setDisabled(page >= totalPages)
+        )
+      );
+    }
+  } else if (cat === 'mutation') {
+    const selectedSet = new Set(Array.isArray(state.mutationIds) ? state.mutationIds : []);
+    const menu = new StringSelectMenuBuilder()
+      .setCustomId('adm_npc_sel_mutation')
+      .setPlaceholder('Select Mutation IDs (or click Select All below)...')
+      .setMinValues(0)
+      .setMaxValues(Math.max(1, Math.min(25, NPC_MUTATIONS.length)))
+      .addOptions(
+        NPC_MUTATIONS.slice(0, 25).map((m) => ({
+          label: `${m.id}`.slice(0, 100),
+          description: `${m.name} (x${m.multiplier})`.slice(0, 100),
+          value: m.id,
+          default: selectedSet.has(m.id),
+        }))
+      );
+    rows.push(new ActionRowBuilder().addComponents(menu));
+
+    rows.push(
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId('adm_npc_mut_all')
+          .setLabel('Select All')
+          .setStyle(ButtonStyle.Success),
+        new ButtonBuilder()
+          .setCustomId('adm_npc_mut_clear')
+          .setLabel('Clear All')
+          .setStyle(ButtonStyle.Secondary),
+        new ButtonBuilder()
+          .setCustomId('adm_npc_mut_done')
+          .setLabel('Done')
+          .setStyle(ButtonStyle.Primary)
+      )
     );
   }
 
-  // Strip @mention tokens from argsAfterNpc
+  return [...rows, ...buildNpcCategoryButtons(cat)];
+}
+
+async function openNpcBuilderUi(message, initialState = {}) {
+  const state = {
+    targetDiscordId: initialState.targetDiscordId || null,
+    targetUsername: initialState.targetUsername || null,
+    npcId: initialState.npcId || ALL_NPC_DEFINITIONS[0]?.id || 'dragon_mez',
+    variantId: initialState.variantId || null,
+    traitId: initialState.traitId || null,
+    tierKey: initialState.tierKey || 'None',
+    mutationIds: Array.isArray(initialState.mutationIds) ? [...initialState.mutationIds] : [],
+    level: Math.max(1, Math.min(10000, Number(initialState.level || 1))),
+    activeCategory: null,
+    pickerPage: 1,
+  };
+
+  const builderMsg = await message.reply({
+    embeds: [buildNpcBuilderEmbed(state)],
+    components: buildNpcCategoryPickerComponents(state),
+  });
+
+  const collector = builderMsg.createMessageComponentCollector({
+    filter: (i) => i.user.id === OWNER_ID,
+    time: 180000,
+  });
+
+  const msgCollector = message.channel.createMessageCollector({
+    filter: (m) => m.author.id === OWNER_ID,
+    time: 180000,
+  });
+
+  msgCollector.on('collect', async (m) => {
+    const resolved = await resolveTargetPlayer(m, m.content.trim().split(/\s+/)[0]);
+    if (resolved) {
+      state.targetDiscordId = resolved.discordId;
+      state.targetUsername = resolved.displayName;
+      await builderMsg
+        .edit({
+          embeds: [buildNpcBuilderEmbed(state)],
+          components: buildNpcCategoryPickerComponents(state),
+        })
+        .catch(() => {});
+    }
+  });
+
+  collector.on('collect', async (interaction) => {
+    const id = interaction.customId;
+
+    if (id.startsWith('adm_npc_cat_')) {
+      const cat = id.replace('adm_npc_cat_', '');
+      state.activeCategory = state.activeCategory === cat ? null : cat;
+      state.pickerPage = 1;
+      return interaction.update({
+        embeds: [buildNpcBuilderEmbed(state)],
+        components: buildNpcCategoryPickerComponents(state),
+      });
+    }
+
+    if (id === 'adm_npc_pg_prev') {
+      state.pickerPage = Math.max(1, (state.pickerPage || 1) - 1);
+      return interaction.update({
+        embeds: [buildNpcBuilderEmbed(state)],
+        components: buildNpcCategoryPickerComponents(state),
+      });
+    }
+
+    if (id === 'adm_npc_pg_next') {
+      state.pickerPage = (state.pickerPage || 1) + 1;
+      return interaction.update({
+        embeds: [buildNpcBuilderEmbed(state)],
+        components: buildNpcCategoryPickerComponents(state),
+      });
+    }
+
+    if (interaction.isStringSelectMenu()) {
+      if (id === 'adm_npc_sel_npc') {
+        state.npcId = interaction.values?.[0] || state.npcId;
+        state.activeCategory = null;
+      } else if (id === 'adm_npc_sel_variant') {
+        const val = interaction.values?.[0];
+        state.variantId = !val || val === 'none' ? null : val;
+        state.activeCategory = null;
+      } else if (id === 'adm_npc_sel_trait') {
+        const val = interaction.values?.[0];
+        state.traitId = !val || val === 'none' ? null : val;
+        state.activeCategory = null;
+      } else if (id === 'adm_npc_sel_tier') {
+        state.tierKey = interaction.values?.[0] || 'None';
+        state.activeCategory = null;
+      } else if (id === 'adm_npc_sel_mutation') {
+        state.mutationIds = Array.isArray(interaction.values) ? [...interaction.values] : [];
+      }
+
+      return interaction.update({
+        embeds: [buildNpcBuilderEmbed(state)],
+        components: buildNpcCategoryPickerComponents(state),
+      });
+    }
+
+    if (id === 'adm_npc_mut_all') {
+      state.mutationIds = NPC_MUTATIONS.map((m) => m.id);
+      return interaction.update({
+        embeds: [buildNpcBuilderEmbed(state)],
+        components: buildNpcCategoryPickerComponents(state),
+      });
+    }
+
+    if (id === 'adm_npc_mut_clear') {
+      state.mutationIds = [];
+      return interaction.update({
+        embeds: [buildNpcBuilderEmbed(state)],
+        components: buildNpcCategoryPickerComponents(state),
+      });
+    }
+
+    if (id === 'adm_npc_mut_done') {
+      state.activeCategory = null;
+      return interaction.update({
+        embeds: [buildNpcBuilderEmbed(state)],
+        components: buildNpcCategoryPickerComponents(state),
+      });
+    }
+
+    if (id === 'adm_npc_reset') {
+      state.npcId = ALL_NPC_DEFINITIONS[0]?.id || 'dragon_mez';
+      state.variantId = null;
+      state.traitId = null;
+      state.tierKey = 'None';
+      state.mutationIds = [];
+      state.level = 1;
+      state.activeCategory = null;
+      return interaction.update({
+        embeds: [buildNpcBuilderEmbed(state)],
+        components: buildNpcCategoryPickerComponents(state),
+      });
+    }
+
+    if (id === 'adm_npc_confirm') {
+      if (!state.targetDiscordId) {
+        return interaction.reply({
+          content: '❌ Set a target user first by mentioning `@user` or typing a user ID in chat.',
+          ephemeral: true,
+        });
+      }
+
+      const npcDef =
+        ALL_NPC_DEFINITIONS.find((d) => d.id === state.npcId) || ALL_NPC_DEFINITIONS[0];
+      const variantObj = state.variantId
+        ? NPC_VARIANTS.find((v) => v.id === state.variantId)
+        : null;
+      const traitObj = state.traitId
+        ? NPC_TRAITS.find((t) => t.id === state.traitId)
+        : null;
+      const tierObj = getTierByQuery(state.tierKey);
+
+      const targetUser = getUser(state.targetDiscordId);
+      const createdNpc = addNpcToUser(
+        state.targetDiscordId,
+        {
+          speciesId: npcDef.id,
+          baseSpeciesId: npcDef.baseId || npcDef.id,
+          name: npcDef.name,
+          icon: npcDef.icon,
+          baseMps: npcDef.baseMps,
+          moneyBonusPct: npcDef.moneyBonusPct || 0,
+          isSecret: false,
+          variantId: variantObj ? variantObj.id : null,
+          mutationIds: Array.isArray(state.mutationIds) ? [...state.mutationIds] : [],
+          tierKey: tierObj ? tierObj.key : 'None',
+          traitId: traitObj ? traitObj.id : null,
+          level: state.level || 1,
+          abilityTitle: npcDef.abilityTitle,
+          abilityDescription: npcDef.abilityDescription,
+          perks: npcDef.perks || {},
+        },
+        { autoEquip: true }
+      );
+
+      const mps = computeNpcMps(createdNpc, targetUser.upgrades || {});
+      const displayName = formatNpcDisplayName(createdNpc);
+
+      const doneEmbed = new EmbedBuilder()
+        .setColor(0x2ecc71)
+        .setTitle('✅ NPC ADDED')
+        .setDescription(
+          `Added ${createdNpc.icon} ${displayName} (\`#${createdNpc.id}\`) to <@${state.targetDiscordId}> (\`User ID: ${targetUser.userCode}\`)!\n` +
+            `• **NPC ID:** \`${npcDef.id}\`\n` +
+            `• **Variant ID:** \`${variantObj ? variantObj.id : 'none'}\`\n` +
+            `• **Trait ID:** \`${traitObj ? traitObj.id : 'none'}\`\n` +
+            `• **Tier ID:** \`${tierObj ? tierObj.key : 'None'}\`\n` +
+            `• **Mutation IDs:** ${
+              createdNpc.mutationIds.length > 0
+                ? createdNpc.mutationIds.map((m) => `\`${m}\``).join(', ')
+                : '`none`'
+            }\n` +
+            `• **Level:** \`${createdNpc.level}\` • **MPS:** 💰 **${formatMoneySuffix(mps)}/s**`
+        );
+
+      collector.stop('done');
+      msgCollector.stop('done');
+      return interaction.update({ embeds: [doneEmbed], components: [] });
+    }
+  });
+
+  collector.on('end', () => {
+    msgCollector.stop('ended');
+    builderMsg.edit({ components: [] }).catch(() => {});
+  });
+}
+
+/**
+ * Parses: .admin add npc <npc name> <set variant> <set trait> <set tier> <set lvl> @user
+ * Or opens the interactive NPC Builder UI when called with fewer args.
+ */
+async function handleAdminAddNpc(message, argsAfterNpc) {
+  const mentionedUser = message.mentions.users.first();
   const tokens = argsAfterNpc.filter(
     (tok) => !/^<@!?\d{15,22}>$/.test(String(tok || '').trim())
   );
 
   if (tokens.length < 5) {
+    const resolvedTarget = mentionedUser
+      ? { discordId: String(mentionedUser.id), displayName: mentionedUser.username }
+      : await resolveTargetPlayer(message, tokens[0]);
+
+    return openNpcBuilderUi(message, {
+      targetDiscordId: resolvedTarget?.discordId || null,
+      targetUsername: resolvedTarget?.displayName || null,
+    });
+  }
+
+  if (!mentionedUser) {
     return message.reply(
-      '❌ Usage: `.admin add npc <npc name> <variant|none> <trait> <tier> <lvl> @user`\n' +
-        'Example: `.admin add npc "Kazelor Sivux" gold ninja D 10 @user` or `.admin add npc Kazelor none ninja D 1 @user`'
+      '❌ Missing target user! Usage: `.admin add npc <npc name> <variant|none> <trait> <tier> <lvl> @user` (or `.admin add npc` for UI)'
     );
   }
 
-  // Last token should be level
   const lvlToken = String(tokens[tokens.length - 1] || '').trim();
   const level = Math.floor(Number(lvlToken));
   if (!Number.isFinite(level) || level < 1 || level > 10000) {
     return message.reply(`❌ Invalid NPC level \`${lvlToken}\`. Enter a level of at least \`1\`.`);
   }
 
-  // Second-to-last token should be tier
   const tierToken = String(tokens[tokens.length - 2] || '').trim();
   const tierObj = getTierByQuery(tierToken);
   if (!tierObj) {
     return message.reply(
-      `❌ Invalid NPC tier \`${tierToken}\`. Examples: \`D\`, \`C\`, \`B\`, \`A\`, \`A-\`, \`A+\`, \`S\`, \`Z\`, \`帝\`, \`度\`, \`∞\`, \`Σ\`.`
+      `❌ Invalid NPC tier \`${tierToken}\`. Examples: \`None\`, \`D\`, \`C\`, \`B\`, \`A\`, \`A-\`, \`A+\`, \`S\`, \`Z\`, \`帝\`, \`度\`, \`∞\`, \`Σ\`.`
     );
   }
 
-  // Third-to-last token (or last 2 before tier) should be trait
-  let traitObj = getTraitByQuery(tokens[tokens.length - 3]);
+  const traitToken = String(tokens[tokens.length - 3] || '').trim();
+  const isExplicitNoneTrait = ['none', '-'].includes(traitToken.toLowerCase());
+  let traitObj = isExplicitNoneTrait ? null : getTraitByQuery(traitToken);
   let traitConsumed = 1;
-  if (!traitObj && tokens.length >= 6) {
+  if (!traitObj && !isExplicitNoneTrait && tokens.length >= 6) {
     const twoWordTrait = `${tokens[tokens.length - 4]} ${tokens[tokens.length - 3]}`;
     const candidate = getTraitByQuery(twoWordTrait);
     if (candidate) {
@@ -702,13 +1168,12 @@ async function handleAdminAddNpc(message, argsAfterNpc) {
       traitConsumed = 2;
     }
   }
-  if (!traitObj) {
+  if (!traitObj && !isExplicitNoneTrait) {
     return message.reply(
-      `❌ Invalid NPC trait \`${tokens[tokens.length - 3]}\`. Examples: \`ninja\`, \`sakura\`, \`rich\`, \`swordsman\`, \`cursed\`, \`paladin\`, \`dna\`, \`king of all\`, \`all seing eye\`.`
+      `❌ Invalid NPC trait \`${traitToken}\`. Examples: \`none\`, \`ninja\`, \`sakura\`, \`rich\`, \`swordsman\`, \`cursed\`, \`paladin\`, \`dna\`, \`king_of_all\`, \`all_seeing_eye\`.`
     );
   }
 
-  // Token before trait is variant (or 'none')
   const variantIdx = tokens.length - 2 - traitConsumed - 1;
   const variantToken = String(tokens[variantIdx] || '').trim();
   const isExplicitNone = ['none', 'normal', 'default', '-'].includes(variantToken.toLowerCase());
@@ -719,13 +1184,12 @@ async function handleAdminAddNpc(message, argsAfterNpc) {
     );
   }
 
-  // Remaining front tokens are the NPC name
   const npcNameTokens = tokens.slice(0, variantIdx);
   const npcNameQuery = npcNameTokens.join(' ').replace(/^["']|["']$/g, '').trim();
   const npcDef = getNpcDefinitionByQuery(npcNameQuery);
   if (!npcDef) {
     return message.reply(
-      `❌ Unknown NPC \`${npcNameQuery}\`. Check the 11 NPCs (e.g., \`Kazelor Sivux\`, \`Veruu Phlanax\`, \`Emperial Knight\`, \`Draxonids Envy\`, \`Kulto Sepibin\`, \`Legion Warrior\`, \`Devoir Xigris\`, \`Dexoxyz Brixy\`, \`Fire Spirit\`, \`Galaxian Emperor\`, \`Dragon Mez\`).`
+      `❌ Unknown NPC \`${npcNameQuery}\`. Use \`.admin add npc\` to pick from the full NPC ID list.`
     );
   }
 
@@ -743,7 +1207,7 @@ async function handleAdminAddNpc(message, argsAfterNpc) {
       variantId: variantObj ? variantObj.id : null,
       mutationIds: [],
       tierKey: tierObj.key,
-      traitId: traitObj.id,
+      traitId: traitObj ? traitObj.id : null,
       level,
       abilityTitle: npcDef.abilityTitle,
       abilityDescription: npcDef.abilityDescription,
@@ -758,7 +1222,7 @@ async function handleAdminAddNpc(message, argsAfterNpc) {
   return message.reply(
     `✅ Added NPC ${createdNpc.icon} ${displayName} (\`#${createdNpc.id}\`) to **${mentionedUser.username}** (\`User ID: ${targetUser.userCode}\`)!\n` +
       `• **Variant:** ${variantObj ? `${variantObj.icon} **${variantObj.name}**` : '*None*'}\n` +
-      `• **Trait:** ${traitObj.icon} **${traitObj.name}**\n` +
+      `• **Trait:** ${traitObj ? `${traitObj.icon} **${traitObj.name}**` : '*None*'}\n` +
       `• **Tier:** **${tierObj.label}** • **Level:** **${level}**\n` +
       `• **Computed MPS:** 💰 **${formatMoneySuffix(mps)}/s**`
   );
@@ -1149,7 +1613,7 @@ module.exports = {
       return handleDevReleaseCommands(message, sub, args.slice(1), client || message.client);
     }
 
-    // .admin add npc <npc name> <set variant> <set trait> <set tier> <set lvl> @user
+    // .admin add npc [@user] (opens interactive NPC Builder UI) or .admin add npc <npc name> <set variant> <set trait> <set tier> <set lvl> @user
     // .admin add testermode <user|7-digit-id>
     if (sub === 'add') {
       const feature = String(args[1] || '').toLowerCase();
@@ -1182,7 +1646,7 @@ module.exports = {
 
       return message.reply(
         '❌ Usage:\n' +
-          '• `.admin add npc <npc name> <variant|none> <trait> <tier> <lvl> @user`\n' +
+          '• `.admin add npc [@user]` (Interactive UI) or `.admin add npc <npc name> <variant|none> <trait> <tier> <lvl> @user`\n' +
           '• `.admin add testermode <user|7-digit-id>`'
       );
     }
@@ -1346,7 +1810,7 @@ module.exports = {
         .setTitle('🛠️ OWNER ADMIN COMMANDS')
         .setDescription(
           `**Bot Status:** ${statusBadge} | **Release Stage:** \`${rel.releaseStage.toUpperCase()}\` | **Max SPD:** \`${MAX_SPD_STAT}\`\n\n` +
-            '• `.admin add npc <npc name> <variant|none> <trait> <tier> <lvl> @user` — Give a custom NPC\n' +
+            '• `.admin add npc [@user]` — Interactive NPC Builder UI (NPC / Variant / Trait / Tier / Mutation)\n' +
             '• `.admin givecash <user|7-digit-id> <amount>` — Give Cash (supports `K`..`ZHNG`, e.g., `2Dc`)\n' +
             '• `.admin givedragon` / `.admin givedragon <user|7-digit-id> <dragon-id> [shiny] [lunar]`\n' +
             '• `.admin givecoins <user|7-digit-id> <amount>` / `.admin giveshards <user|7-digit-id> <amount>`\n' +
