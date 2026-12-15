@@ -10,6 +10,13 @@ const {
 
 const dbPath = path.join(__dirname, '../data/players.json');
 const settingsPath = path.join(__dirname, '../data/bot_settings.json');
+const MAX_SAFE_CASH = 1e300;
+
+function sanitizeCashNumber(val, fallback = 0) {
+  const n = Number(val);
+  if (!Number.isFinite(n) || n < 0) return fallback;
+  return Math.min(MAX_SAFE_CASH, n);
+}
 
 const DP_BASE_RANGES = {
   COMMON: { min: 1197, max: 1582, levelRate: 0.1 },
@@ -463,10 +470,8 @@ function createZeroSandboxState(opts = {}) {
     Number(bracelets[opts.equippedBracelet] || 0) > 0;
 
   const maxDragonId = dragons.reduce((m, d) => Math.max(m, Number(d?.id || 0)), 0);
-  const cashVal = Number.isFinite(Number(opts.cash)) ? Math.max(0, Number(opts.cash)) : 0;
-  const totalMoneyVal = Number.isFinite(Number(opts.totalMoneyEarned))
-    ? Math.max(cashVal, Number(opts.totalMoneyEarned))
-    : cashVal;
+  const cashVal = sanitizeCashNumber(opts.cash, 0);
+  const totalMoneyVal = Math.max(cashVal, sanitizeCashNumber(opts.totalMoneyEarned, cashVal));
 
   const state = {
     coins: Number.isFinite(Number(opts.coins)) ? Math.max(0, Number(opts.coins)) : 0,
@@ -567,10 +572,8 @@ function createFreshZeroProfile() {
 }
 
 function buildSnapshotFromSource(src = {}) {
-  const cashVal = Number.isFinite(Number(src.cash)) ? Math.max(0, Number(src.cash)) : 0;
-  const totalMoneyVal = Number.isFinite(Number(src.totalMoneyEarned))
-    ? Math.max(cashVal, Number(src.totalMoneyEarned))
-    : cashVal;
+  const cashVal = sanitizeCashNumber(src.cash, 0);
+  const totalMoneyVal = Math.max(cashVal, sanitizeCashNumber(src.totalMoneyEarned, cashVal));
 
   return {
     coins: Number.isFinite(Number(src.coins)) ? Math.max(0, Number(src.coins)) : 0,
@@ -818,22 +821,25 @@ function normalizeUserRecord(raw = {}, existingDb = null, userId = null) {
 
 function finalizeRecordBeforeSave(rec) {
   rec.totalDragonPower = computeTotalDragonPowerRaw(rec);
+  rec.cash = sanitizeCashNumber(rec.cash, 0);
   rec.totalMoneyEarned = Math.max(
-    Number(rec.totalMoneyEarned || 0),
-    Number(rec.cash || 0)
+    sanitizeCashNumber(rec.totalMoneyEarned, 0),
+    rec.cash
   );
   if (rec.devProfile) {
     rec.devProfile.totalDragonPower = computeTotalDragonPowerRaw(rec.devProfile);
+    rec.devProfile.cash = sanitizeCashNumber(rec.devProfile.cash, 0);
     rec.devProfile.totalMoneyEarned = Math.max(
-      Number(rec.devProfile.totalMoneyEarned || 0),
-      Number(rec.devProfile.cash || 0)
+      sanitizeCashNumber(rec.devProfile.totalMoneyEarned, 0),
+      rec.devProfile.cash
     );
   }
   if (rec.testerProfile) {
     rec.testerProfile.totalDragonPower = computeTotalDragonPowerRaw(rec.testerProfile);
+    rec.testerProfile.cash = sanitizeCashNumber(rec.testerProfile.cash, 0);
     rec.testerProfile.totalMoneyEarned = Math.max(
-      Number(rec.testerProfile.totalMoneyEarned || 0),
-      Number(rec.testerProfile.cash || 0)
+      sanitizeCashNumber(rec.testerProfile.totalMoneyEarned, 0),
+      rec.testerProfile.cash
     );
   }
   if (!rec.devsMode && !rec.testerMode) {
@@ -861,7 +867,7 @@ function getUserTotalMps(user) {
   for (const id of equippedIds) {
     const npcObj = npcs.find((n) => Number(n.id) === id);
     if (npcObj) {
-      total += computeNpcMps(npcObj, user?.upgrades || {});
+      total = Math.min(MAX_SAFE_CASH, total + computeNpcMps(npcObj, user?.upgrades || {}));
     }
   }
   return total;
@@ -878,16 +884,20 @@ function syncUserActivityAndMps(userId) {
     u.playedTimeMs = Number(u.playedTimeMs || 0) + cappedDeltaMs;
     u.lastActiveAt = now;
 
+    const currentCash = sanitizeCashNumber(u.cash, 0);
     const mps = getUserTotalMps(u);
     if (elapsedSec > 0 && mps > 0) {
       const cashBuffMult = Number(u.activeBuffs?.cashUntil || 0) > now ? 2 : 1;
-      const earned = elapsedSec * mps * cashBuffMult;
-      u.cash = Number(u.cash || 0) + earned;
-      u.totalMoneyEarned = Math.max(
-        Number(u.totalMoneyEarned || 0),
-        Number(u.cash || 0)
-      );
+      const earned = Math.min(MAX_SAFE_CASH, elapsedSec * mps * cashBuffMult);
+      u.cash = Math.min(MAX_SAFE_CASH, currentCash + earned);
+    } else {
+      u.cash = currentCash;
     }
+
+    u.totalMoneyEarned = Math.max(
+      sanitizeCashNumber(u.totalMoneyEarned, 0),
+      Number(u.cash || 0)
+    );
 
     u.activeBuffs = normalizeActiveBuffs(u.activeBuffs);
     return u;
@@ -1116,10 +1126,10 @@ function getMainLeaderboardEntries() {
       points: Math.max(0, Number(mainSnap.points || 0)),
       dp: Math.max(0, Number(normalized.totalDragonPower || 0)),
       totalDragonPower: Math.max(0, Number(normalized.totalDragonPower || 0)),
-      mps: Math.max(0, Number(totalMps || 0)),
-      totalMoney: Math.max(
-        0,
-        Number(mainSnap.totalMoneyEarned ?? mainSnap.cash ?? 0)
+      mps: sanitizeCashNumber(totalMps, 0),
+      totalMoney: sanitizeCashNumber(
+        mainSnap.totalMoneyEarned ?? mainSnap.cash ?? 0,
+        0
       ),
       playedTimeMs: Math.max(0, Number(mainSnap.playedTimeMs || 0)),
       secretCount,
