@@ -11,6 +11,26 @@ const {
 } = require('../utils/database');
 const { formatMoneySuffix } = require('../utils/moneyFormat');
 
+// Nerfed balanced scaling (replaces exponential 2^moneyLv that caused Infinity -> null -> 0 overflow)
+const LUCK_MULT_PER_LEVEL = 0.1;   // Lv 10,000 = 1,001.0x
+const MONEY_MULT_PER_LEVEL = 0.25; // Lv 1,000  = 251.0x
+
+function getNerfedMoneyMultiplier(moneyLv) {
+  const lv = Math.max(0, Math.min(MAX_MONEY_UPGRADE_LEVEL, Number(moneyLv || 0)));
+  return 1 + lv * MONEY_MULT_PER_LEVEL;
+}
+
+function getNerfedBaseLuckMultiplier(luckLv) {
+  const lv = Math.max(0, Math.min(MAX_LUCK_UPGRADE_LEVEL, Number(luckLv || 0)));
+  return 1 + lv * LUCK_MULT_PER_LEVEL;
+}
+
+function safeCash(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n) || n < 0) return 0;
+  return Math.min(n, 1e300);
+}
+
 function computeBulkUpgrade(startLevel, maxLevel, costFn, availableCash, maxCount) {
   let lv = startLevel;
   let totalCost = 0;
@@ -18,7 +38,9 @@ function computeBulkUpgrade(startLevel, maxLevel, costFn, availableCash, maxCoun
 
   while (lv < maxLevel && bought < maxCount) {
     const stepCost = costFn(lv);
-    if (stepCost === null || totalCost + stepCost > availableCash) break;
+    if (stepCost === null || !Number.isFinite(stepCost) || totalCost + stepCost > availableCash) {
+      break;
+    }
     totalCost += stepCost;
     lv += 1;
     bought += 1;
@@ -28,40 +50,43 @@ function computeBulkUpgrade(startLevel, maxLevel, costFn, availableCash, maxCoun
 }
 
 function buildUpgradeEmbed(user, username) {
-  const luckLv = Number(user?.upgrades?.luck || 0);
-  const moneyLv = Number(user?.upgrades?.money || 0);
+  const luckLv = Math.min(MAX_LUCK_UPGRADE_LEVEL, Number(user?.upgrades?.luck || 0));
+  const moneyLv = Math.min(MAX_MONEY_UPGRADE_LEVEL, Number(user?.upgrades?.money || 0));
 
   const nextLuckCost = getLuckUpgradeCost(luckLv);
   const nextMoneyCost = getMoneyUpgradeCost(moneyLv);
 
-  const baseLuckMult = 1 + luckLv * 0.5;
-  const effectiveLuckMult = getEffectiveLuckMultiplier(user);
-  const moneyMult = Math.pow(2, moneyLv);
+  const baseLuckMult = getNerfedBaseLuckMultiplier(luckLv);
+  const effectiveLuckMult = Math.max(
+    baseLuckMult,
+    Number(getEffectiveLuckMultiplier(user) || baseLuckMult) * 0.2
+  );
+  const moneyMult = getNerfedMoneyMultiplier(moneyLv);
   const totalMps = getUserTotalMps(user);
 
   const luckCostText =
     nextLuckCost !== null
       ? `💰 **${formatMoneySuffix(nextLuckCost)}** *(Range: 2K – 100Utg)*`
-      : '**MAXED (10,000/10,000)**';
+      : `**MAXED (${MAX_LUCK_UPGRADE_LEVEL.toLocaleString()}/${MAX_LUCK_UPGRADE_LEVEL.toLocaleString()})**`;
 
   const moneyCostText =
     nextMoneyCost !== null
       ? `💰 **${formatMoneySuffix(nextMoneyCost)}** *(Range: 500 – 1Tg)*`
-      : '**MAXED (1,000/1,000)**';
+      : `**MAXED (${MAX_MONEY_UPGRADE_LEVEL.toLocaleString()}/${MAX_MONEY_UPGRADE_LEVEL.toLocaleString()})**`;
 
   return new EmbedBuilder()
     .setColor(0x2ecc71)
     .setTitle(`⬆️ ${username}'s UPGRADES`)
     .setDescription(
-      `**Cash:** 💰 **${formatMoneySuffix(user?.cash || 0)}** | **Total MPS:** 💰 **${formatMoneySuffix(totalMps)}/s**\n\n` +
+      `**Cash:** 💰 **${formatMoneySuffix(safeCash(user?.cash))}** | **Total MPS:** 💰 **${formatMoneySuffix(totalMps)}/s**\n\n` +
         `🍀 **Luck — ${luckLv.toLocaleString()}/${MAX_LUCK_UPGRADE_LEVEL.toLocaleString()}**\n` +
         `• **Cost:** ${luckCostText}\n` +
-        `• **Effect:** \`+0.5x\` Luck Multiplier per upgrade\n` +
+        `• **Effect:** \`+${LUCK_MULT_PER_LEVEL}x\` Luck Multiplier per upgrade\n` +
         `• **Current Multiplier:** **${baseLuckMult.toFixed(1)}x** *(Effective: **${effectiveLuckMult.toFixed(1)}x**)*\n` +
         `• *Applies to Rolling Traits, Spawning NPCs & Opening Packs for random mutations.*\n\n` +
         `💰 **Money — ${moneyLv.toLocaleString()}/${MAX_MONEY_UPGRADE_LEVEL.toLocaleString()}**\n` +
         `• **Cost:** ${moneyCostText}\n` +
-        `• **Effect:** \`x2\` Money Multiplier per upgrade\n` +
+        `• **Effect:** \`+${MONEY_MULT_PER_LEVEL}x\` Money Multiplier per upgrade\n` +
         `• **Current Multiplier:** **${formatMoneySuffix(moneyMult)}x**\n` +
         `• *Applies to NPC MPS and stacks with NPC mutations.*`
     )
@@ -73,7 +98,7 @@ function buildUpgradeEmbed(user, username) {
 function buildUpgradeButtons(user) {
   const luckLv = Number(user?.upgrades?.luck || 0);
   const moneyLv = Number(user?.upgrades?.money || 0);
-  const cash = Number(user?.cash || 0);
+  const cash = safeCash(user?.cash);
 
   const nextLuck = getLuckUpgradeCost(luckLv);
   const nextMoney = getMoneyUpgradeCost(moneyLv);
@@ -118,6 +143,8 @@ module.exports = {
   name: 'upgrade',
   aliases: ['upg', 'upgrades'],
   description: 'Upgrade Luck (1/10000) and Money Multiplier (1/1000) using Cash',
+  getNerfedMoneyMultiplier,
+  getNerfedBaseLuckMultiplier,
   async execute(message, args) {
     const userId = String(message.author.id);
     let user = syncUserActivityAndMps(userId);
@@ -146,19 +173,19 @@ module.exports = {
         currentLv,
         maxLv,
         costFn,
-        Number(user.cash || 0),
+        safeCash(user.cash),
         desiredCount
       );
 
       if (bulk.bought <= 0) {
         const needed = costFn(currentLv);
         return message.reply(
-          `❌ Not enough Cash! Next **${isLuck ? '🍀 Luck' : '💰 Money'}** upgrade costs 💰 **${formatMoneySuffix(needed)}** (you have 💰 **${formatMoneySuffix(user.cash || 0)}**).`
+          `❌ Not enough Cash! Next **${isLuck ? '🍀 Luck' : '💰 Money'}** upgrade costs 💰 **${formatMoneySuffix(needed)}** (you have 💰 **${formatMoneySuffix(safeCash(user.cash))}**).`
         );
       }
 
       const updated = updateUser(userId, (u) => {
-        u.cash = Math.max(0, Number(u.cash || 0) - bulk.totalCost);
+        u.cash = Math.max(0, safeCash(u.cash) - bulk.totalCost);
         if (!u.upgrades || typeof u.upgrades !== 'object') {
           u.upgrades = { luck: 0, money: 0 };
         }
@@ -169,7 +196,7 @@ module.exports = {
       return message.reply(
         `⬆️ Upgraded **${isLuck ? '🍀 Luck' : '💰 Money'}** by **+${bulk.bought.toLocaleString()}** (` +
           `**${bulk.finalLevel.toLocaleString()}/${maxLv.toLocaleString()}**) for 💰 **${formatMoneySuffix(bulk.totalCost)}**!\n` +
-          `• **Remaining Cash:** 💰 **${formatMoneySuffix(updated.cash)}** • **Total MPS:** 💰 **${formatMoneySuffix(getUserTotalMps(updated))}/s**`
+          `• **Remaining Cash:** 💰 **${formatMoneySuffix(safeCash(updated.cash))}** • **Total MPS:** 💰 **${formatMoneySuffix(getUserTotalMps(updated))}/s**`
       );
     }
 
@@ -198,7 +225,7 @@ module.exports = {
         currentLv,
         maxLv,
         costFn,
-        Number(user.cash || 0),
+        safeCash(user.cash),
         desiredCount
       );
 
@@ -210,7 +237,7 @@ module.exports = {
       }
 
       user = updateUser(userId, (u) => {
-        u.cash = Math.max(0, Number(u.cash || 0) - bulk.totalCost);
+        u.cash = Math.max(0, safeCash(u.cash) - bulk.totalCost);
         if (!u.upgrades || typeof u.upgrades !== 'object') {
           u.upgrades = { luck: 0, money: 0 };
         }
