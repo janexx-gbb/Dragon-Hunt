@@ -682,6 +682,7 @@ function getTierByQuery(query) {
 }
 
 function computeNpcMps(npcInstance, userUpgrades = {}) {
+  const MAX_SAFE_CASH = 1e300;
   const def =
     getNpcDefinitionByQuery(npcInstance?.speciesId || npcInstance?.name) ||
     ALL_NPC_DEFINITIONS[ALL_NPC_DEFINITIONS.length - 1];
@@ -698,7 +699,7 @@ function computeNpcMps(npcInstance, userUpgrades = {}) {
   const mutIds = Array.isArray(npcInstance?.mutationIds) ? npcInstance.mutationIds : [];
   const mutationMult = mutIds.reduce((acc, mId) => {
     const mObj = NPC_MUTATIONS.find((x) => x.id === mId);
-    return acc * (mObj ? Number(mObj.multiplier || 1) : 1);
+    return Math.min(MAX_SAFE_CASH, acc * (mObj ? Number(mObj.multiplier || 1) : 1));
   }, 1);
 
   const tierObj = getTierByQuery(npcInstance?.tierKey);
@@ -707,10 +708,11 @@ function computeNpcMps(npcInstance, userUpgrades = {}) {
   const traitObj = npcInstance?.traitId ? getTraitByQuery(npcInstance.traitId) : null;
   const traitMult = traitObj ? Number(traitObj.incomeMult || 1) : 1;
 
-  const moneyUpgrades = Math.max(0, Number(userUpgrades?.money || 0));
-  const moneyUpgradeMult = Math.pow(2, moneyUpgrades);
+  // Nerfed Money upgrade: +0.25x per level (max 251x at Lv 1,000) instead of 2^level
+  const moneyUpgrades = Math.max(0, Math.min(1000, Number(userUpgrades?.money || 0)));
+  const moneyUpgradeMult = 1 + moneyUpgrades * 0.25;
 
-  return (
+  const raw =
     baseMps *
     subFormBonusMult *
     levelMult *
@@ -718,8 +720,10 @@ function computeNpcMps(npcInstance, userUpgrades = {}) {
     mutationMult *
     tierMult *
     traitMult *
-    moneyUpgradeMult
-  );
+    moneyUpgradeMult;
+
+  if (!Number.isFinite(raw) || raw < 0) return 0;
+  return Math.min(MAX_SAFE_CASH, raw);
 }
 
 function formatNpcNameLine(npcInstance) {
